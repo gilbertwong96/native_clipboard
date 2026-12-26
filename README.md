@@ -79,9 +79,11 @@ Result semantics:
 
 `set_text/1` validates UTF-8 and rejects embedded NUL bytes with
 `{:error, {:invalid_text, :input}}` before touching the backend. `get_image/0`
-returns the bytes in the format exposed by the OS with an accurate MIME type:
-PNG on macOS, PNG or BMP on Windows, and the first supported image type offered
-on Linux X11. It does not transcode images.
+returns image bytes with an accurate MIME type: PNG on macOS, PNG or BMP on
+Windows, and the first supported image type offered on Linux X11. It does not
+transcode arbitrary formats: macOS converts TIFF pasteboard data to PNG and
+Windows returns a DIB as BMP, so callers that need a specific format should
+convert the bytes themselves.
 
 ## Platform support
 
