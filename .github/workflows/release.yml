@@ -29,6 +29,15 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v6
 
+      - name: Verify the tag matches mix.exs
+        shell: bash
+        run: |
+          mv="$(sed -n 's/^ *version: "\([^"]*\)",$/\1/p' mix.exs)"
+          if [ "v${mv}" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match mix.exs version $mv"
+            exit 1
+          fi
+
       - name: Extract project version
         shell: bash
         run: echo "PROJECT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
@@ -104,6 +113,7 @@ jobs:
         with:
           files: |
             checksum-Elixir.NativeClipboard.NIF.exs
+        if: startsWith(github.ref, 'refs/tags/')
 
   smoke:
     name: Smoke ${{ matrix.job.target }} (${{ matrix.job.os }})
@@ -113,11 +123,11 @@ jobs:
       fail-fast: false
       matrix:
         job:
-          - { target: aarch64-apple-darwin,     os: macos-15 }
-          - { target: x86_64-apple-darwin,      os: macos-15-intel }
-          - { target: x86_64-pc-windows-msvc,   os: windows-2022 }
-          - { target: aarch64-pc-windows-msvc,  os: windows-11-arm }
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-apple-darwin,     os: macos-15,       arch: aarch64 }
+          - { target: x86_64-apple-darwin,      os: macos-15-intel, arch: x86_64 }
+          - { target: x86_64-pc-windows-msvc,   os: windows-2022,   arch: x86_64 }
+          - { target: aarch64-pc-windows-msvc,  os: windows-11-arm, arch: aarch64 }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04,   arch: x86_64 }
     steps:
       - name: Checkout source code
         uses: actions/checkout@v6
@@ -143,6 +153,8 @@ jobs:
       - name: Verify the precompiled NIF
         shell: bash
         working-directory: ${{ runner.temp }}
+        env:
+          EXPECTED_ARCH: ${{ matrix.job.arch }}
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             DISPLAY_WRAPPER="xvfb-run -a"
@@ -153,6 +165,10 @@ jobs:
           $DISPLAY_WRAPPER elixir -e '
           Mix.install([{:native_clipboard, path: System.fetch_env!("GITHUB_WORKSPACE")}])
           {:module, _} = Code.ensure_loaded(NativeClipboard.NIF)
+          arch = to_string(:erlang.system_info(:system_architecture))
+          expected_arch = System.fetch_env!("EXPECTED_ARCH")
+          unless String.starts_with?(arch, expected_arch),
+            do: raise("OTP architecture #{arch} does not match target #{expected_arch}")
           caps = NativeClipboard.capabilities()
           expected = case :os.type() do
             {:unix, :darwin} -> :darwin

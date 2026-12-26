@@ -41,3 +41,9 @@ jobs:
       - name: Run Linux X11 integration tests
         if: runner.os == 'Linux'
         run: xvfb-run -a env NATIVE_CLIPBOARD_INTEGRATION=1 mix test test/integration/linux_clipboard_test.exs
+
+      - name: Run Windows integration tests
+        if: runner.os == 'Windows'
+        env:
+          NATIVE_CLIPBOARD_INTEGRATION: "1"
+        run: mix test test/integration/windows_clipboard_test.exs
