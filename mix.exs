@@ -8,6 +8,9 @@ defmodule NativeClipboard.MixProject do
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
       test_ignore_filters: [~r"test/support/"],
+      description: "Native OS clipboard access for Elixir via precompiled Rustler NIFs",
+      source_url: "https://github.com/gilbertwong96/native_clipboard",
+      package: package(),
       deps: deps()
     ]
   end
@@ -24,6 +27,24 @@ defmodule NativeClipboard.MixProject do
     [
       {:rustler_precompiled, "~> 0.10"},
       {:rustler, ">= 0.0.0", optional: true}
+    ]
+  end
+
+  defp package do
+    [
+      licenses: ["MIT"],
+      links: %{"GitHub" => "https://github.com/gilbertwong96/native_clipboard"},
+      files: [
+        "lib",
+        "native/native_clipboard_nif/src",
+        "native/native_clipboard_nif/.cargo",
+        "native/native_clipboard_nif/Cargo.toml",
+        "native/native_clipboard_nif/Cargo.lock",
+        "checksum-*.exs",
+        "LICENSE",
+        "README.md",
+        "mix.exs"
+      ]
     ]
   end
 end
