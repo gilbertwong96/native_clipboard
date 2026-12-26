@@ -40,4 +40,17 @@ defmodule NativeClipboard.Backend.NativeTest do
   test "nif_loaded?/1 is false for a module that cannot be loaded" do
     refute Native.nif_loaded?(NativeClipboard.NonexistentNIF)
   end
+
+  test "capabilities reflect NIF load state and platform" do
+    platform = Native.platform_for(:os.type(), System.get_env())
+    caps = Native.capabilities()
+    assert caps.platform == platform
+
+    if platform == :unsupported do
+      assert caps.backend == :unavailable
+      refute caps.get_text or caps.set_text or caps.get_image or caps.get_file_paths
+    else
+      assert caps.backend == :native
+    end
+  end
 end

@@ -26,3 +26,7 @@ native_clipboard-*.tar
 /.superpowers/
 /docs/superpowers/
 
+# Rust build artifacts and locally built NIFs
+/native/*/target/
+/priv/native/
+
