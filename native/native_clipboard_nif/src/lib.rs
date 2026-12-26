@@ -1,6 +1,8 @@
 //! NIF boundary: maps clipboard operations to the tagged Elixir term contract.
 
 mod clipboard;
+#[cfg(target_os = "macos")]
+mod darwin;
 mod error;
 
 use rustler::types::binary::{Binary, NewBinary};

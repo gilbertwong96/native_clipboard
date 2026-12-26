@@ -32,7 +32,7 @@ mod atoms {
 }
 
 /// Native operation that failed, reported as the first element of `os_error`.
-#[allow(dead_code)] // Constructed by the platform backends.
+#[allow(dead_code)] // Platform backends construct a subset; the rest land with later backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     OpenClipboard,
@@ -77,7 +77,7 @@ impl Encoder for Step {
 }
 
 /// Side that produced invalid text.
-#[allow(dead_code)] // Constructed by the platform backends.
+#[allow(dead_code)] // Clipboard is constructed by the backend; Input is validated in Elixir.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextOrigin {
     Input,
@@ -100,7 +100,7 @@ impl Encoder for TextOrigin {
 }
 
 /// Failure returned by a clipboard operation.
-#[allow(dead_code)] // Constructed by the platform backends.
+#[allow(dead_code)] // Platform backends construct a subset; the rest land with later backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardError {
     Unavailable,
