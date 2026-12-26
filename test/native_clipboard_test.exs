@@ -82,10 +82,14 @@ defmodule NativeClipboardTest do
   end
 
   test "set_text/1 rejects invalid UTF-8 without calling the backend" do
+    Application.put_env(:native_clipboard, :fake_set_text, :backend_was_called)
+
     assert NativeClipboard.set_text(<<0xFF, 0xFE>>) == {:error, {:invalid_text, :input}}
   end
 
   test "set_text/1 rejects embedded NUL without calling the backend" do
+    Application.put_env(:native_clipboard, :fake_set_text, :backend_was_called)
+
     assert NativeClipboard.set_text("a\0b") == {:error, {:invalid_text, :input}}
   end
 

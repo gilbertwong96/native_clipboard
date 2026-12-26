@@ -17,7 +17,7 @@ defmodule NativeClipboard.Backend.Native do
          true <- nif_loaded?() do
       Map.merge(%{backend: :native, platform: platform}, operations)
     else
-      _unavailable -> unavailable_capabilities()
+      _unavailable -> unavailable_capabilities(platform)
     end
   end
 
@@ -60,10 +60,10 @@ defmodule NativeClipboard.Backend.Native do
     Code.ensure_loaded?(module) and function_exported?(module, :get_text, 0)
   end
 
-  defp unavailable_capabilities do
+  defp unavailable_capabilities(platform) do
     %{
       backend: :unavailable,
-      platform: :unsupported,
+      platform: platform,
       get_text: false,
       set_text: false,
       get_image: false,
@@ -75,9 +75,17 @@ defmodule NativeClipboard.Backend.Native do
     caps = capabilities()
 
     cond do
-      caps.backend != :native -> {:error, :unavailable}
-      not Map.fetch!(caps, operation) -> {:error, :unsupported}
-      true -> apply(NativeClipboard.NIF, operation, args)
+      caps.backend != :native ->
+        {:error, :unavailable}
+
+      not Map.fetch!(caps, operation) ->
+        {:error, :unsupported}
+
+      function_exported?(NativeClipboard.NIF, operation, length(args)) ->
+        apply(NativeClipboard.NIF, operation, args)
+
+      true ->
+        {:error, :unavailable}
     end
   end
 end

@@ -71,7 +71,8 @@ defmodule NativeClipboard do
   @doc """
   Reads text from the clipboard.
 
-  Returns `{:ok, nil}` when the clipboard holds no text.
+  Returns `{:ok, nil}` when the clipboard holds no text. Empty text is
+  `{:ok, ""}`, which is distinct from the absence of text.
   """
   @spec get_text() :: {:ok, String.t() | nil} | {:error, error()}
   def get_text, do: backend().get_text()
