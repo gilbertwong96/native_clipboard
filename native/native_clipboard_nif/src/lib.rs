@@ -4,7 +4,9 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 mod darwin;
 mod error;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "linux")]
+mod linux_x11;
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 mod parse;
 #[cfg(target_os = "windows")]
 mod windows;

@@ -9,7 +9,7 @@ use crate::error::ClipboardError;
 ///
 /// Compiled for the targets that have a backend and for tests, which exercise
 /// the parsers against the same cap.
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 pub const MAX_CLIPBOARD_BYTES: usize = 50 * 1024 * 1024;
 
 pub struct Image {
@@ -27,7 +27,12 @@ pub fn get_text() -> Result<Option<String>, ClipboardError> {
     crate::windows::get_text()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
+pub fn get_text() -> Result<Option<String>, ClipboardError> {
+    crate::linux_x11::get_text()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub fn get_text() -> Result<Option<String>, ClipboardError> {
     Err(ClipboardError::Unsupported)
 }
@@ -42,7 +47,12 @@ pub fn set_text(text: &str) -> Result<(), ClipboardError> {
     crate::windows::set_text(text)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
+pub fn set_text(text: &str) -> Result<(), ClipboardError> {
+    crate::linux_x11::set_text(text)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub fn set_text(_text: &str) -> Result<(), ClipboardError> {
     Err(ClipboardError::Unsupported)
 }
@@ -57,7 +67,12 @@ pub fn get_image() -> Result<Option<Image>, ClipboardError> {
     crate::windows::get_image()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
+pub fn get_image() -> Result<Option<Image>, ClipboardError> {
+    crate::linux_x11::get_image()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub fn get_image() -> Result<Option<Image>, ClipboardError> {
     Err(ClipboardError::Unsupported)
 }
@@ -72,7 +87,12 @@ pub fn get_file_paths() -> Result<Option<Vec<String>>, ClipboardError> {
     crate::windows::get_file_paths()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
+pub fn get_file_paths() -> Result<Option<Vec<String>>, ClipboardError> {
+    crate::linux_x11::get_file_paths()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub fn get_file_paths() -> Result<Option<Vec<String>>, ClipboardError> {
     Err(ClipboardError::Unsupported)
 }

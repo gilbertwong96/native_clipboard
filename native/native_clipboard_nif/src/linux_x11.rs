@@ -1,0 +1,503 @@
+//! Linux X11 clipboard backend using the X11 protocol through `x11rb`.
+//!
+//! A read shares one two second deadline. The connection reads through
+//! [`DeadlineStream`], which returns an I/O timeout once the deadline passes so
+//! x11rb's reply waits cannot block forever; event waits poll non-blockingly
+//! against the same deadline.
+
+use std::io;
+use std::os::fd::AsFd;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use x11rb::connection::Connection;
+use x11rb::errors::{ConnectError, ConnectionError, ReplyError, ReplyOrIdError};
+use x11rb::protocol::xproto::{
+    Atom, AtomEnum, ConnectionExt, CreateWindowAux, EventMask, GetPropertyReply, Property, Window,
+    WindowClass,
+};
+use x11rb::protocol::Event;
+use x11rb::reexports::x11rb_protocol::parse_display::parse_display;
+use x11rb::reexports::x11rb_protocol::xauth::get_auth;
+use x11rb::rust_connection::{DefaultStream, PollMode, RustConnection, Stream};
+use x11rb::utils::RawFdContainer;
+use x11rb::x11_utils::X11Error;
+use x11rb::{COPY_FROM_PARENT, CURRENT_TIME, NONE};
+
+use crate::clipboard::{Image, MAX_CLIPBOARD_BYTES};
+use crate::error::{ClipboardError, Step, TextOrigin};
+use crate::parse::{latin1_to_utf8, preferred_index, IncrBuffer};
+
+/// Shared deadline for connecting and completing the whole transfer.
+const DEADLINE: Duration = Duration::from_millis(2000);
+
+/// Delay between non-blocking event polls.
+const POLL_INTERVAL: Duration = Duration::from_millis(1);
+
+/// Text targets in preference order.
+const TEXT_TARGETS: [&str; 4] = [
+    "text/plain;charset=utf-8",
+    "UTF8_STRING",
+    "text/plain",
+    "STRING",
+];
+
+/// Image targets in preference order.
+const IMAGE_TARGETS: [&str; 6] = [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/bmp",
+    "image/tiff",
+];
+
+/// `GetProperty` length in 32-bit units: one unit over the cap so an oversized
+/// property is detected without transferring all of it.
+const PROPERTY_LONG_LENGTH: u32 = (MAX_CLIPBOARD_BYTES / 4 + 1) as u32;
+
+pub fn get_text() -> Result<Option<String>, ClipboardError> {
+    let Some((target, data)) = read_selection(&TEXT_TARGETS, Some("UTF8_STRING"))? else {
+        return Ok(None);
+    };
+    if data.is_empty() {
+        return Ok(Some(String::new()));
+    }
+
+    let text = if target == "STRING" {
+        latin1_to_utf8(&data)
+    } else {
+        String::from_utf8(data).map_err(|_| ClipboardError::InvalidText(TextOrigin::Clipboard))?
+    };
+    Ok(Some(text))
+}
+
+pub fn get_image() -> Result<Option<Image>, ClipboardError> {
+    let Some((mime_type, data)) = read_selection(&IMAGE_TARGETS, None)? else {
+        return Ok(None);
+    };
+    if data.is_empty() {
+        return Ok(None);
+    }
+
+    Ok(Some(Image { data, mime_type }))
+}
+
+pub fn set_text(_text: &str) -> Result<(), ClipboardError> {
+    Err(ClipboardError::Unsupported)
+}
+
+pub fn get_file_paths() -> Result<Option<Vec<String>>, ClipboardError> {
+    Err(ClipboardError::Unsupported)
+}
+
+/// Reads the owned selection through `TARGETS` and returns the chosen target
+/// and its bytes. `fallback` is converted directly when the owner refuses the
+/// `TARGETS` request.
+fn read_selection(
+    preferences: &[&'static str],
+    fallback: Option<&'static str>,
+) -> Result<Option<(&'static str, Vec<u8>)>, ClipboardError> {
+    let session = Session::connect()?;
+    if session.selection_owner()? == NONE {
+        return Ok(None);
+    }
+
+    let selected = match session.request(session.targets)? {
+        Some(property) => session.select_target(property, preferences)?,
+        None => match fallback {
+            Some(name) => session.target_atom(name).map(|atom| (atom, name)),
+            None => None,
+        },
+    };
+    let Some((target_atom, target_name)) = selected else {
+        return Ok(None);
+    };
+
+    let Some(property) = session.request(target_atom)? else {
+        return Ok(None);
+    };
+    let data = session.read_bytes(property)?;
+    Ok(Some((target_name, data)))
+}
+
+/// One X11 connection, hidden window, and the atoms used by a read.
+struct Session {
+    connection: RustConnection<DeadlineStream>,
+    window: Window,
+    clipboard: Atom,
+    targets: Atom,
+    incr: Atom,
+    property: Atom,
+    known_targets: Vec<(Atom, &'static str)>,
+    deadline: Instant,
+}
+
+impl Session {
+    fn connect() -> Result<Self, ClipboardError> {
+        let deadline = Instant::now() + DEADLINE;
+        let (connection, root, depth) = connect_connection(deadline)?;
+
+        let window = connection.generate_id().map_err(id_error)?;
+        connection
+            .create_window(
+                depth,
+                window,
+                root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                COPY_FROM_PARENT,
+                &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+            )
+            .map_err(|error| connection_error(error, Step::X11Connect))?;
+
+        let clipboard = intern(&connection, "CLIPBOARD")?;
+        let targets = intern(&connection, "TARGETS")?;
+        let incr = intern(&connection, "INCR")?;
+        let property = intern(&connection, "_NATIVE_CLIPBOARD")?;
+
+        let mut known_targets = Vec::with_capacity(TEXT_TARGETS.len() + IMAGE_TARGETS.len());
+        for &name in TEXT_TARGETS.iter().chain(IMAGE_TARGETS.iter()) {
+            known_targets.push((intern(&connection, name)?, name));
+        }
+
+        Ok(Self {
+            connection,
+            window,
+            clipboard,
+            targets,
+            incr,
+            property,
+            known_targets,
+            deadline,
+        })
+    }
+
+    fn selection_owner(&self) -> Result<Window, ClipboardError> {
+        self.connection
+            .get_selection_owner(self.clipboard)
+            .map_err(|error| connection_error(error, Step::X11Connect))?
+            .reply()
+            .map_err(|error| reply_error(error, Step::X11Connect))
+            .map(|reply| reply.owner)
+    }
+
+    /// Asks for a conversion into the session property. `Ok(None)` means the
+    /// owner refused it.
+    fn request(&self, target: Atom) -> Result<Option<Atom>, ClipboardError> {
+        self.connection
+            .convert_selection(
+                self.window,
+                self.clipboard,
+                target,
+                self.property,
+                CURRENT_TIME,
+            )
+            .map_err(|error| connection_error(error, Step::SelectionRequest))?;
+        self.connection
+            .flush()
+            .map_err(|error| connection_error(error, Step::SelectionRequest))?;
+        self.wait_selection_notify()
+    }
+
+    fn wait_selection_notify(&self) -> Result<Option<Atom>, ClipboardError> {
+        loop {
+            self.check_deadline()?;
+            match self.connection.poll_for_event() {
+                Ok(Some(Event::SelectionNotify(event)))
+                    if event.requestor == self.window && event.selection == self.clipboard =>
+                {
+                    return Ok((event.property != NONE).then_some(event.property));
+                }
+                Ok(Some(Event::Error(error))) => {
+                    return Err(x11_error(error, Step::SelectionRequest));
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => thread::sleep(POLL_INTERVAL),
+                Err(error) => return Err(connection_error(error, Step::SelectionRequest)),
+            }
+        }
+    }
+
+    fn wait_property_change(&self) -> Result<(), ClipboardError> {
+        loop {
+            self.check_deadline()?;
+            match self.connection.poll_for_event() {
+                Ok(Some(Event::PropertyNotify(event)))
+                    if event.window == self.window
+                        && event.atom == self.property
+                        && event.state == Property::NEW_VALUE =>
+                {
+                    return Ok(());
+                }
+                Ok(Some(Event::Error(error))) => {
+                    return Err(x11_error(error, Step::SelectionRead));
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => thread::sleep(POLL_INTERVAL),
+                Err(error) => return Err(connection_error(error, Step::SelectionRead)),
+            }
+        }
+    }
+
+    fn check_deadline(&self) -> Result<(), ClipboardError> {
+        if Instant::now() >= self.deadline {
+            return Err(ClipboardError::Timeout);
+        }
+        Ok(())
+    }
+
+    /// Reads the `TARGETS` atom list and resolves the most preferred offer.
+    fn select_target(
+        &self,
+        property: Atom,
+        preferences: &[&'static str],
+    ) -> Result<Option<(Atom, &'static str)>, ClipboardError> {
+        let Some(offered_atoms) = self.read_targets(property)? else {
+            return Ok(None);
+        };
+        let offered: Vec<String> = offered_atoms
+            .iter()
+            .filter_map(|&atom| self.target_name(atom))
+            .map(str::to_string)
+            .collect();
+
+        let Some(index) = preferred_index(&offered, preferences) else {
+            return Ok(None);
+        };
+        let name = preferences[index];
+        Ok(self.target_atom(name).map(|atom| (atom, name)))
+    }
+
+    fn read_targets(&self, property: Atom) -> Result<Option<Vec<Atom>>, ClipboardError> {
+        let reply = self.get_property(property)?;
+        if reply.bytes_after != 0 || reply.value.len() > MAX_CLIPBOARD_BYTES {
+            return Err(ClipboardError::TooLarge);
+        }
+        if reply.format != 32 || reply.type_ != Atom::from(AtomEnum::ATOM) {
+            return Ok(None);
+        }
+
+        let atoms = reply
+            .value
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| Atom::from_le_bytes(*bytes))
+            .collect();
+        Ok(Some(atoms))
+    }
+
+    /// Reads the converted property, assembling `INCR` chunks until the owner
+    /// sends an empty one.
+    fn read_bytes(&self, property: Atom) -> Result<Vec<u8>, ClipboardError> {
+        let reply = self.get_property(property)?;
+        if reply.bytes_after != 0 {
+            return Err(ClipboardError::TooLarge);
+        }
+        if reply.type_ != self.incr {
+            if reply.value.len() > MAX_CLIPBOARD_BYTES {
+                return Err(ClipboardError::TooLarge);
+            }
+            return Ok(reply.value);
+        }
+
+        // `get_property(delete=true)` removed the INCR marker, which is how the
+        // owner learns to write the first chunk.
+        let mut buffer = IncrBuffer::new();
+        loop {
+            self.wait_property_change()?;
+            let chunk = self.get_property(property)?;
+            if chunk.bytes_after != 0 {
+                return Err(ClipboardError::TooLarge);
+            }
+            if chunk.value.is_empty() {
+                return Ok(buffer.into_bytes());
+            }
+            buffer.push(&chunk.value)?;
+        }
+    }
+
+    fn get_property(&self, property: Atom) -> Result<GetPropertyReply, ClipboardError> {
+        self.connection
+            .get_property(
+                true,
+                self.window,
+                property,
+                AtomEnum::ANY,
+                0,
+                PROPERTY_LONG_LENGTH,
+            )
+            .map_err(|error| connection_error(error, Step::SelectionRead))?
+            .reply()
+            .map_err(|error| reply_error(error, Step::SelectionRead))
+    }
+
+    fn target_atom(&self, name: &str) -> Option<Atom> {
+        self.known_targets
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(atom, _)| *atom)
+    }
+
+    fn target_name(&self, atom: Atom) -> Option<&'static str> {
+        self.known_targets
+            .iter()
+            .find(|(known, _)| *known == atom)
+            .map(|(_, name)| *name)
+    }
+}
+
+/// Stream wrapper that fails X11 I/O once the shared deadline expires.
+struct DeadlineStream {
+    inner: DefaultStream,
+    deadline: Instant,
+}
+
+impl Stream for DeadlineStream {
+    fn poll(&self, mode: PollMode) -> io::Result<()> {
+        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+        use rustix::io::Errno;
+
+        let mut flags = PollFlags::empty();
+        if mode.readable() {
+            flags |= PollFlags::IN;
+        }
+        if mode.writable() {
+            flags |= PollFlags::OUT;
+        }
+        let mut fds = [PollFd::from_borrowed_fd(self.inner.as_fd(), flags)];
+
+        loop {
+            let now = Instant::now();
+            let Some(remaining) = self.deadline.checked_duration_since(now) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "X11 deadline expired",
+                ));
+            };
+            let timeout = Timespec {
+                tv_sec: remaining.as_secs() as _,
+                tv_nsec: remaining.subsec_nanos() as _,
+            };
+
+            match poll(&mut fds, Some(&timeout)) {
+                Ok(0) => {}
+                Ok(_) => return Ok(()),
+                Err(Errno::INTR) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    fn read(&self, buf: &mut [u8], fds: &mut Vec<RawFdContainer>) -> io::Result<usize> {
+        Stream::read(&self.inner, buf, fds)
+    }
+
+    fn write(&self, buf: &[u8], fds: &mut Vec<RawFdContainer>) -> io::Result<usize> {
+        Stream::write(&self.inner, buf, fds)
+    }
+}
+
+/// Connects with display authentication and the shared deadline.
+fn connect_connection(
+    deadline: Instant,
+) -> Result<(RustConnection<DeadlineStream>, Window, u8), ClipboardError> {
+    let display = parse_display(None).map_err(|_| os_error(Step::X11Connect, 0))?;
+    let screen = usize::from(display.screen);
+    let mut last_error: Option<io::Error> = None;
+
+    for address in display.connect_instruction() {
+        let (stream, family, peer) = match DefaultStream::connect(&address) {
+            Ok((stream, (family, peer))) => (stream, family, peer),
+            Err(error) => {
+                last_error = Some(error);
+                continue;
+            }
+        };
+        let (auth_name, auth_data) = get_auth(family, &peer, display.display)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let stream = DeadlineStream {
+            inner: stream,
+            deadline,
+        };
+
+        let connection =
+            RustConnection::connect_to_stream_with_auth_info(stream, screen, auth_name, auth_data)
+                .map_err(connect_error)?;
+        let (root, depth) = {
+            let Some(screen) = connection.setup().roots.get(screen) else {
+                return Err(os_error(Step::X11Connect, 0));
+            };
+            (screen.root, screen.root_depth)
+        };
+        return Ok((connection, root, depth));
+    }
+
+    let code = last_error
+        .and_then(|error| error.raw_os_error())
+        .map_or(0, i64::from);
+    Err(os_error(Step::X11Connect, code))
+}
+
+fn intern(connection: &RustConnection<DeadlineStream>, name: &str) -> Result<Atom, ClipboardError> {
+    connection
+        .intern_atom(false, name.as_bytes())
+        .map_err(|error| connection_error(error, Step::X11Connect))?
+        .reply()
+        .map_err(|error| reply_error(error, Step::X11Connect))
+        .map(|reply| reply.atom)
+}
+
+fn connect_error(error: ConnectError) -> ClipboardError {
+    match error {
+        ConnectError::IoError(error) if error.kind() == io::ErrorKind::TimedOut => {
+            ClipboardError::Timeout
+        }
+        ConnectError::IoError(error) => os_error(Step::X11Connect, raw_os_error(&error)),
+        _ => os_error(Step::X11Connect, 0),
+    }
+}
+
+fn reply_error(error: ReplyError, step: Step) -> ClipboardError {
+    match error {
+        ReplyError::ConnectionError(error) => connection_error(error, step),
+        ReplyError::X11Error(error) => x11_error(error, step),
+    }
+}
+
+fn connection_error(error: ConnectionError, step: Step) -> ClipboardError {
+    match error {
+        ConnectionError::IoError(error) if error.kind() == io::ErrorKind::TimedOut => {
+            ClipboardError::Timeout
+        }
+        ConnectionError::IoError(error) => os_error(step, raw_os_error(&error)),
+        _ => os_error(step, 0),
+    }
+}
+
+fn id_error(error: ReplyOrIdError) -> ClipboardError {
+    match error {
+        ReplyOrIdError::ConnectionError(error) => connection_error(error, Step::X11Connect),
+        ReplyOrIdError::X11Error(error) => x11_error(error, Step::X11Connect),
+        ReplyOrIdError::IdsExhausted => os_error(Step::X11Connect, 0),
+    }
+}
+
+fn x11_error(error: X11Error, step: Step) -> ClipboardError {
+    os_error(step, i64::from(error.error_code))
+}
+
+fn raw_os_error(error: &io::Error) -> i64 {
+    error.raw_os_error().map_or(0, i64::from)
+}
+
+fn os_error(step: Step, code: i64) -> ClipboardError {
+    ClipboardError::OsError { step, code }
+}

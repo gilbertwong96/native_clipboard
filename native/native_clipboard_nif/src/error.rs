@@ -56,11 +56,11 @@ pub enum Step {
     ImageConvert,
     #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
     DroppedFilesParse,
-    #[allow(dead_code)] // The X11 backend lands in Task 5.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     X11Connect,
-    #[allow(dead_code)] // The X11 backend lands in Task 5.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SelectionRequest,
-    #[allow(dead_code)] // The X11 backend lands in Task 5.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SelectionRead,
     #[allow(dead_code)] // macOS reports failed reads through other steps.
     PasteboardRead,
@@ -102,7 +102,7 @@ pub enum TextOrigin {
     #[allow(dead_code)] // Validated in Elixir, so Rust never constructs it.
     Input,
     #[cfg_attr(
-        not(any(target_os = "macos", target_os = "windows", test)),
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux", test)),
         allow(dead_code)
     )]
     Clipboard,
@@ -129,20 +129,29 @@ impl Encoder for TextOrigin {
 /// the targets whose backend does not build them yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardError {
-    #[allow(dead_code)] // The X11 backend lands in Task 5.
+    #[allow(dead_code)] // Elixir maps an unavailable backend before calling the NIF.
     Unavailable,
     #[cfg_attr(
         not(any(target_os = "windows", target_os = "linux", test)),
         allow(dead_code)
     )]
     Unsupported,
-    #[allow(dead_code)] // The X11 backend lands in Task 5.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Timeout,
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+        allow(dead_code)
+    )]
     TooLarge,
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+        allow(dead_code)
+    )]
     OsError { step: Step, code: i64 },
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+        allow(dead_code)
+    )]
     InvalidText(TextOrigin),
 }
 

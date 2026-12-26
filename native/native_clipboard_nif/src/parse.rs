@@ -1,24 +1,33 @@
 //! Parsing helpers shared by the platform backends.
 
 use crate::clipboard::MAX_CLIPBOARD_BYTES;
-use crate::error::{ClipboardError, Step, TextOrigin};
+use crate::error::ClipboardError;
+#[cfg(any(target_os = "windows", test))]
+use crate::error::{Step, TextOrigin};
 
 /// Size of the `DROPFILES` structure that precedes a `CF_HDROP` file list.
+#[cfg(any(target_os = "windows", test))]
 const DROPFILES_HEADER: usize = 20;
 
 /// Size of a `BITMAPFILEHEADER` prepended to extracted DIB bytes.
+#[cfg(any(target_os = "windows", test))]
 const BITMAPFILEHEADER: usize = 14;
 
 /// Size of a `BITMAPCOREHEADER`.
+#[cfg(any(target_os = "windows", test))]
 const BITMAPCOREHEADER: usize = 12;
 
 /// Smallest `BITMAPINFOHEADER` size.
+#[cfg(any(target_os = "windows", test))]
 const BITMAPINFOHEADER: usize = 40;
 
+#[cfg(any(target_os = "windows", test))]
 const BI_BITFIELDS: u32 = 3;
+#[cfg(any(target_os = "windows", test))]
 const BI_ALPHABITFIELDS: u32 = 6;
 
 /// Decodes UTF-16 code units, rejecting unpaired surrogates.
+#[cfg(any(target_os = "windows", test))]
 pub fn utf16_to_string(units: &[u16]) -> Result<String, ClipboardError> {
     char::decode_utf16(units.iter().copied())
         .map(|decoded| decoded.map_err(|_| ClipboardError::InvalidText(TextOrigin::Clipboard)))
@@ -26,11 +35,13 @@ pub fn utf16_to_string(units: &[u16]) -> Result<String, ClipboardError> {
 }
 
 /// Encodes text as UTF-16 code units with the trailing NUL Windows expects.
+#[cfg(any(target_os = "windows", test))]
 pub fn string_to_utf16_nul(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Parses a `CF_HDROP` payload into its file paths.
+#[cfg(any(target_os = "windows", test))]
 pub fn parse_dropfiles(bytes: &[u8]) -> Result<Vec<String>, ClipboardError> {
     if bytes.len() < DROPFILES_HEADER {
         return Err(malformed_dropfiles());
@@ -67,6 +78,7 @@ pub fn parse_dropfiles(bytes: &[u8]) -> Result<Vec<String>, ClipboardError> {
 }
 
 /// Wraps DIB bytes in a `BITMAPFILEHEADER` so they decode as a BMP image.
+#[cfg(any(target_os = "windows", test))]
 pub fn dib_to_bmp(dib: &[u8]) -> Result<Vec<u8>, ClipboardError> {
     let pixel_offset = pixel_data_offset(dib)?;
     let total_size = BITMAPFILEHEADER + dib.len();
@@ -84,6 +96,7 @@ pub fn dib_to_bmp(dib: &[u8]) -> Result<Vec<u8>, ClipboardError> {
 }
 
 /// Computes the pixel data offset for a `BITMAPCOREHEADER` or `BITMAPINFOHEADER` DIB.
+#[cfg(any(target_os = "windows", test))]
 fn pixel_data_offset(dib: &[u8]) -> Result<usize, ClipboardError> {
     let header_size = read_u32(dib, 0)? as usize;
 
@@ -125,6 +138,7 @@ fn pixel_data_offset(dib: &[u8]) -> Result<usize, ClipboardError> {
     Ok(pixel_offset)
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn palette_entries(bpp: u16) -> usize {
     if bpp <= 8 {
         1 << bpp
@@ -133,16 +147,19 @@ fn palette_entries(bpp: u16) -> usize {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, ClipboardError> {
     let pair = bytes.get(offset..offset + 2).ok_or_else(conversion_error)?;
     Ok(u16::from_le_bytes([pair[0], pair[1]]))
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, ClipboardError> {
     let quad = bytes.get(offset..offset + 4).ok_or_else(conversion_error)?;
     Ok(u32::from_le_bytes([quad[0], quad[1], quad[2], quad[3]]))
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn malformed_dropfiles() -> ClipboardError {
     ClipboardError::OsError {
         step: Step::DroppedFilesParse,
@@ -150,10 +167,50 @@ fn malformed_dropfiles() -> ClipboardError {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn conversion_error() -> ClipboardError {
     ClipboardError::OsError {
         step: Step::ImageConvert,
         code: 0,
+    }
+}
+
+/// Decodes ISO-8859-1 (Latin-1) bytes, the encoding of the X11 `STRING` target.
+#[cfg(any(target_os = "linux", test))]
+pub fn latin1_to_utf8(bytes: &[u8]) -> String {
+    bytes.iter().map(|&byte| char::from(byte)).collect()
+}
+
+/// Returns the index into `preferences` of the most preferred offered target.
+#[cfg(any(target_os = "linux", test))]
+pub fn preferred_index(offered: &[String], preferences: &[&str]) -> Option<usize> {
+    preferences
+        .iter()
+        .position(|preferred| offered.iter().any(|target| target == preferred))
+}
+
+/// Accumulates X11 `INCR` chunks while enforcing the clipboard size cap.
+#[cfg(any(target_os = "linux", test))]
+pub struct IncrBuffer {
+    data: Vec<u8>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl IncrBuffer {
+    pub fn new() -> Self {
+        Self { data: Vec::new() }
+    }
+
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), ClipboardError> {
+        if self.data.len().saturating_add(chunk.len()) > MAX_CLIPBOARD_BYTES {
+            return Err(ClipboardError::TooLarge);
+        }
+        self.data.extend_from_slice(chunk);
+        Ok(())
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.data
     }
 }
 
@@ -288,6 +345,51 @@ mod tests {
         dib[14..16].copy_from_slice(&24u16.to_le_bytes());
 
         assert_eq!(dib_to_bmp(&dib), Err(ClipboardError::TooLarge));
+    }
+
+    #[test]
+    fn latin1_to_utf8_decodes_high_bytes() {
+        assert_eq!(latin1_to_utf8(&[0x68, 0xE9]), "hé");
+    }
+
+    #[test]
+    fn preferred_index_returns_the_matching_preference() {
+        let offered = ["image/jpeg".to_string(), "image/png".to_string()];
+
+        assert_eq!(
+            preferred_index(&offered, &["image/png", "image/jpeg"]),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn preferred_index_returns_none_for_unsupported_offers() {
+        let offered = ["image/avif".to_string()];
+
+        assert_eq!(
+            preferred_index(&offered, &["image/png", "image/jpeg"]),
+            None
+        );
+    }
+
+    #[test]
+    fn incr_buffer_assembles_chunks() {
+        let mut buffer = IncrBuffer::new();
+
+        assert_eq!(buffer.push(b"ab"), Ok(()));
+        assert_eq!(buffer.push(b"cd"), Ok(()));
+        assert_eq!(buffer.into_bytes(), b"abcd");
+    }
+
+    #[test]
+    fn incr_buffer_accepts_the_size_cap_and_rejects_more() {
+        let mut buffer = IncrBuffer::new();
+        buffer
+            .push(&vec![0u8; MAX_CLIPBOARD_BYTES])
+            .expect("exactly the cap is accepted");
+
+        assert_eq!(buffer.push(b"x"), Err(ClipboardError::TooLarge));
+        assert_eq!(buffer.into_bytes().len(), MAX_CLIPBOARD_BYTES);
     }
 
     fn dropfiles(paths: &[&str], wide: bool) -> Vec<u8> {
