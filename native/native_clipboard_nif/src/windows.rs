@@ -58,6 +58,9 @@ pub fn set_text(text: &str) -> Result<(), ClipboardError> {
         .iter()
         .flat_map(|unit| unit.to_le_bytes())
         .collect();
+    if bytes.len() > MAX_CLIPBOARD_BYTES {
+        return Err(ClipboardError::TooLarge);
+    }
 
     let window = OwnerWindow::create()?;
     let _clipboard = ClipboardGuard::open(Some(window.0))?;

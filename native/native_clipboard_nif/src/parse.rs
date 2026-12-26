@@ -47,8 +47,8 @@ pub fn parse_dropfiles(bytes: &[u8]) -> Result<Vec<String>, ClipboardError> {
         return Err(malformed_dropfiles());
     }
 
-    let p_files = read_u32(bytes, 0)? as usize;
-    let wide = read_u32(bytes, 16)?;
+    let p_files = read_u32(bytes, 0, malformed_dropfiles)? as usize;
+    let wide = read_u32(bytes, 16, malformed_dropfiles)?;
     if wide == 0 {
         return Err(ClipboardError::Unsupported);
     }
@@ -98,15 +98,15 @@ pub fn dib_to_bmp(dib: &[u8]) -> Result<Vec<u8>, ClipboardError> {
 /// Computes the pixel data offset for a `BITMAPCOREHEADER` or `BITMAPINFOHEADER` DIB.
 #[cfg(any(target_os = "windows", test))]
 fn pixel_data_offset(dib: &[u8]) -> Result<usize, ClipboardError> {
-    let header_size = read_u32(dib, 0)? as usize;
+    let header_size = read_u32(dib, 0, conversion_error)? as usize;
 
     let (palette_colors, mask_bytes) = if header_size == BITMAPCOREHEADER {
         let bpp = read_u16(dib, 10)?;
         (palette_entries(bpp), 0)
     } else if header_size >= BITMAPINFOHEADER {
         let bpp = read_u16(dib, 14)?;
-        let compression = read_u32(dib, 16)?;
-        let color_count = read_u32(dib, 32)?;
+        let compression = read_u32(dib, 16, conversion_error)?;
+        let color_count = read_u32(dib, 32, conversion_error)?;
         let colors = if color_count == 0 {
             palette_entries(bpp) as u32
         } else {
@@ -154,8 +154,12 @@ fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, ClipboardError> {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, ClipboardError> {
-    let quad = bytes.get(offset..offset + 4).ok_or_else(conversion_error)?;
+fn read_u32(
+    bytes: &[u8],
+    offset: usize,
+    error: fn() -> ClipboardError,
+) -> Result<u32, ClipboardError> {
+    let quad = bytes.get(offset..offset + 4).ok_or_else(error)?;
     Ok(u32::from_le_bytes([quad[0], quad[1], quad[2], quad[3]]))
 }
 
@@ -217,8 +221,6 @@ impl IncrBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clipboard::MAX_CLIPBOARD_BYTES;
-    use crate::error::{ClipboardError, Step, TextOrigin};
 
     #[test]
     fn utf16_to_string_decodes_ascii() {
@@ -285,6 +287,14 @@ mod tests {
     }
 
     #[test]
+    fn parse_dropfiles_ignores_trailing_odd_byte() {
+        let mut bytes = dropfiles(&["C:\\a"], true);
+        bytes.push(b'x');
+
+        assert_eq!(parse_dropfiles(&bytes), Ok(vec!["C:\\a".to_string()]));
+    }
+
+    #[test]
     fn dib_to_bmp_wraps_bitmap_info_header() {
         let mut dib = vec![0u8; 40];
         dib[0..4].copy_from_slice(&40u32.to_le_bytes());
@@ -322,6 +332,30 @@ mod tests {
         let bmp = dib_to_bmp(&dib).expect("valid DIB");
 
         assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 26);
+    }
+
+    #[test]
+    fn dib_to_bmp_offsets_bitfields_masks() {
+        let mut dib = vec![0u8; 40 + 12];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[14..16].copy_from_slice(&32u16.to_le_bytes());
+        dib[16..20].copy_from_slice(&BI_BITFIELDS.to_le_bytes());
+
+        let bmp = dib_to_bmp(&dib).expect("valid DIB");
+
+        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 14 + 52);
+    }
+
+    #[test]
+    fn dib_to_bmp_offsets_alpha_bitfields_masks() {
+        let mut dib = vec![0u8; 40 + 16];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[14..16].copy_from_slice(&32u16.to_le_bytes());
+        dib[16..20].copy_from_slice(&BI_ALPHABITFIELDS.to_le_bytes());
+
+        let bmp = dib_to_bmp(&dib).expect("valid DIB");
+
+        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 14 + 56);
     }
 
     #[test]

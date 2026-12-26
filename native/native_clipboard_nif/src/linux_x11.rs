@@ -3,7 +3,10 @@
 //! A read shares one two second deadline. The connection reads through
 //! [`DeadlineStream`], which returns an I/O timeout once the deadline passes so
 //! x11rb's reply waits cannot block forever; event waits poll non-blockingly
-//! against the same deadline.
+//! against the same deadline. The deadline starts once a connection stream is
+//! established, so a hostname `DISPLAY` (`host:0`), which opens a TCP socket in
+//! `DefaultStream::connect`, is bounded only by the operating system's connect
+//! timeout rather than by this deadline.
 
 use std::io;
 use std::os::fd::AsFd;
@@ -180,9 +183,9 @@ impl Session {
     fn selection_owner(&self) -> Result<Window, ClipboardError> {
         self.connection
             .get_selection_owner(self.clipboard)
-            .map_err(|error| connection_error(error, Step::X11Connect))?
+            .map_err(|error| connection_error(error, Step::SelectionRequest))?
             .reply()
-            .map_err(|error| reply_error(error, Step::X11Connect))
+            .map_err(|error| reply_error(error, Step::SelectionRequest))
             .map(|reply| reply.owner)
     }
 
@@ -283,12 +286,9 @@ impl Session {
         }
 
         let atoms = reply
-            .value
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|bytes| Atom::from_le_bytes(*bytes))
-            .collect();
+            .value32()
+            .map(|values| values.map(Atom::from).collect())
+            .unwrap_or_default();
         Ok(Some(atoms))
     }
 
