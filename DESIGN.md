@@ -112,7 +112,7 @@ The v1 target matrix is:
 | Windows | Yes | Yes | Yes | Yes | `CF_UNICODETEXT`; PNG preferred, DIB returned as BMP; `CF_HDROP` file paths |
 | Linux / X11 | Yes | No | Yes | No | Requires `DISPLAY`; 50 MiB cap; 2 s bounded read; no `text/uri-list` file paths in v1 |
 | Linux / Wayland | No | No | No | No | Native backend reports unavailable; consumers use `wl-paste`/`wl-copy` |
-| Other/unsupported | No | No | No | No | NIF unavailable or `{:error, :unsupported}` |
+| Other/unsupported | No | No | No | No | NIF unavailable; calls return `{:error, :unavailable}` |
 
 Linux deliberately keeps native support read-only:
 
@@ -200,8 +200,10 @@ iex> NativeClipboard.set_text("hello")
 iex> NativeClipboard.get_text()
 {:ok, "hello"}
 
-iex> NativeClipboard.get_image()
-{:ok, %{data: <<137, 80, 78, 71, ...>>, mime_type: "image/png"}}
+iex> {:ok, %{data: data, mime_type: mime_type}} = NativeClipboard.get_image()
+
+iex> {mime_type, binary_part(data, 0, 4)}
+{"image/png", <<137, 80, 78, 71>>}
 ```
 
 `available?/0` is true when the NIF is loaded and the current platform/runtime
@@ -227,13 +229,13 @@ should fall back on any error return, not only `:unavailable`.
 `get_image/0` returns the bytes in the format exposed by the OS implementation
 and an accurate MIME type. macOS converts TIFF pasteboard data to PNG. Windows
 returns PNG when the pasteboard exposes a PNG format, otherwise a BMP image.
-Linux returns the first supported image type offered by the X11 selection
-owner. The library does not transcode arbitrary image formats in v1; callers
-that need PNG can convert the returned bytes themselves. An opt-in conversion
-helper (such as `get_png/0`) is intentionally deferred; if added later it will
-be a separate function and will not change `get_image/0`. If the clipboard
-exposes only image formats the library does not handle (for example an X11
-owner offering only `image/avif`), `get_image/0` returns `{:ok, nil}`.
+Linux returns the most-preferred supported image type offered by the X11
+selection owner. The library does not transcode arbitrary image formats in v1;
+callers that need PNG can convert the returned bytes themselves. An opt-in
+conversion helper (such as `get_png/0`) is intentionally deferred; if added
+later it will be a separate function and will not change `get_image/0`. If the
+clipboard exposes only image formats the library does not handle (for example
+an X11 owner offering only `image/avif`), `get_image/0` returns `{:ok, nil}`.
 
 `get_file_paths/0` returns a list of absolute UTF-8 paths: POSIX paths on
 macOS and Windows paths (for example `C:\Users\...`) on Windows. Directories

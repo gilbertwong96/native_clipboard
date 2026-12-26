@@ -45,8 +45,10 @@ iex> NativeClipboard.set_text("hello")
 iex> NativeClipboard.get_text()
 {:ok, "hello"}
 
-iex> NativeClipboard.get_image()
-{:ok, %{data: <<137, 80, 78, 71, ...>>, mime_type: "image/png"}}
+iex> {:ok, %{data: data, mime_type: mime_type}} = NativeClipboard.get_image()
+
+iex> {mime_type, binary_part(data, 0, 4)}
+{"image/png", <<137, 80, 78, 71>>}
 
 iex> NativeClipboard.get_file_paths()
 {:ok, ["/Users/me/notes.txt"]}
@@ -80,10 +82,10 @@ Result semantics:
 `set_text/1` validates UTF-8 and rejects embedded NUL bytes with
 `{:error, {:invalid_text, :input}}` before touching the backend. `get_image/0`
 returns image bytes with an accurate MIME type: PNG on macOS, PNG or BMP on
-Windows, and the first supported image type offered on Linux X11. It does not
-transcode arbitrary formats: macOS converts TIFF pasteboard data to PNG and
-Windows returns a DIB as BMP, so callers that need a specific format should
-convert the bytes themselves.
+Windows, and the most-preferred supported image type offered on Linux X11. It
+does not transcode arbitrary formats: macOS converts TIFF pasteboard data to
+PNG and Windows returns a DIB as BMP, so callers that need a specific format
+should convert the bytes themselves.
 
 ## Platform support
 
@@ -93,7 +95,7 @@ convert the bytes themselves.
 | Windows | Yes | Yes | Yes | Yes | `CF_UNICODETEXT`; PNG preferred, DIB returned as BMP; `CF_HDROP` file paths |
 | Linux / X11 | Yes | No | Yes | No | Requires `DISPLAY`; 50 MiB cap; 2 s bounded read; no `text/uri-list` file paths in v1 |
 | Linux / Wayland | No | No | No | No | Native backend reports unavailable; consumers use `wl-paste`/`wl-copy` |
-| Other/unsupported | No | No | No | No | NIF unavailable or `{:error, :unsupported}` |
+| Other/unsupported | No | No | No | No | NIF unavailable; calls return `{:error, :unavailable}` |
 
 Precompiled targets: `aarch64-apple-darwin`, `x86_64-apple-darwin`,
 `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`,
