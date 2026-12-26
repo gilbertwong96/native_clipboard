@@ -32,21 +32,39 @@ mod atoms {
 }
 
 /// Native operation that failed, reported as the first element of `os_error`.
-#[allow(dead_code)] // Platform backends construct a subset; the rest land with later backends.
+///
+/// Each variant is constructed by one backend, so dead-code allowances are
+/// scoped to the targets that do not compile that backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     OpenClipboard,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     EmptyClipboard,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     SetClipboardData,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     CreateOwnerWindow,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     ClipboardRead,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     ImageRead,
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", test)),
+        allow(dead_code)
+    )]
     ImageConvert,
+    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
     DroppedFilesParse,
+    #[allow(dead_code)] // The X11 backend lands in Task 5.
     X11Connect,
+    #[allow(dead_code)] // The X11 backend lands in Task 5.
     SelectionRequest,
+    #[allow(dead_code)] // The X11 backend lands in Task 5.
     SelectionRead,
+    #[allow(dead_code)] // macOS reports failed reads through other steps.
     PasteboardRead,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     PasteboardWrite,
 }
 
@@ -77,10 +95,16 @@ impl Encoder for Step {
 }
 
 /// Side that produced invalid text.
-#[allow(dead_code)] // Clipboard is constructed by the backend; Input is validated in Elixir.
+///
+/// `Input` is rejected in Elixir; `Clipboard` is produced by the native backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextOrigin {
+    #[allow(dead_code)] // Validated in Elixir, so Rust never constructs it.
     Input,
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", test)),
+        allow(dead_code)
+    )]
     Clipboard,
 }
 
@@ -100,14 +124,25 @@ impl Encoder for TextOrigin {
 }
 
 /// Failure returned by a clipboard operation.
-#[allow(dead_code)] // Platform backends construct a subset; the rest land with later backends.
+///
+/// Variants are constructed per backend, so dead-code allowances are scoped to
+/// the targets whose backend does not build them yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardError {
+    #[allow(dead_code)] // The X11 backend lands in Task 5.
     Unavailable,
+    #[cfg_attr(
+        not(any(target_os = "windows", target_os = "linux", test)),
+        allow(dead_code)
+    )]
     Unsupported,
+    #[allow(dead_code)] // The X11 backend lands in Task 5.
     Timeout,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
     TooLarge,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
     OsError { step: Step, code: i64 },
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
     InvalidText(TextOrigin),
 }
 

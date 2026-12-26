@@ -4,6 +4,10 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 mod darwin;
 mod error;
+#[cfg(any(target_os = "windows", test))]
+mod parse;
+#[cfg(target_os = "windows")]
+mod windows;
 
 use rustler::types::binary::{Binary, NewBinary};
 use rustler::{Atom, Env, NifResult};
