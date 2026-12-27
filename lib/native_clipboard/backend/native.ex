@@ -14,7 +14,7 @@ defmodule NativeClipboard.Backend.Native do
     platform = platform_for(:os.type(), System.get_env())
 
     with {:ok, operations} <- Map.fetch(@platform_capabilities, platform),
-         true <- nif_loaded?() do
+         true <- nif_loaded?(nif_module()) do
       Map.merge(%{backend: :native, platform: platform}, operations)
     else
       _unavailable -> unavailable_capabilities(platform)
@@ -73,6 +73,7 @@ defmodule NativeClipboard.Backend.Native do
 
   defp run(operation, args \\ []) do
     caps = capabilities()
+    nif = nif_module()
 
     cond do
       caps.backend != :native ->
@@ -81,11 +82,13 @@ defmodule NativeClipboard.Backend.Native do
       not Map.fetch!(caps, operation) ->
         {:error, :unsupported}
 
-      function_exported?(NativeClipboard.NIF, operation, length(args)) ->
-        apply(NativeClipboard.NIF, operation, args)
+      function_exported?(nif, operation, length(args)) ->
+        apply(nif, operation, args)
 
       true ->
         {:error, :unavailable}
     end
   end
+
+  defp nif_module, do: Application.get_env(:native_clipboard, :nif, NativeClipboard.NIF)
 end

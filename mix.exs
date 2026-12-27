@@ -13,6 +13,10 @@ defmodule NativeClipboard.MixProject do
       package: package(),
       deps: deps(),
       dialyzer: [plt_add_apps: [:ex_unit]],
+      test_coverage: [
+        summary: [threshold: 90],
+        ignore_modules: [~r/^NativeClipboard\.NIF$/]
+      ],
       aliases: aliases()
     ]
   end
@@ -69,7 +73,7 @@ defmodule NativeClipboard.MixProject do
         "compile --warnings-as-errors",
         "format --check-formatted",
         "cmd cargo fmt --manifest-path native/native_clipboard_nif/Cargo.toml --check",
-        "test",
+        "test --cover",
         "cmd cargo test --manifest-path native/native_clipboard_nif/Cargo.toml",
         "cmd cargo clippy --manifest-path native/native_clipboard_nif/Cargo.toml --all-targets -- -D warnings",
         "cmd cargo clippy --manifest-path native/native_clipboard_nif/Cargo.toml --target x86_64-unknown-linux-gnu --all-targets -- -D warnings",

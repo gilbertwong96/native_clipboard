@@ -61,3 +61,18 @@ jobs:
         env:
           NATIVE_CLIPBOARD_INTEGRATION: "1"
         run: mix test test/integration/windows_clipboard_test.exs
+
+      - name: Export coverage as lcov
+        if: runner.os == 'Linux'
+        env:
+          MIX_ENV: test
+        run: |
+          mix test --cover --export-coverage default
+          mix run --no-start scripts/cover_to_lcov.exs
+
+      - name: Upload coverage to Codecov
+        if: runner.os == 'Linux'
+        uses: codecov/codecov-action@v7
+        with:
+          files: cover/lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}

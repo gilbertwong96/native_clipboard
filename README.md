@@ -1,5 +1,11 @@
 # NativeClipboard
 
+[![CI](https://github.com/gilbertwong96/native_clipboard/actions/workflows/ci.yml/badge.svg)](https://github.com/gilbertwong96/native_clipboard/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/gilbertwong96/native_clipboard/graph/badge.svg)](https://codecov.io/gh/gilbertwong96/native_clipboard)
+[![Elixir](https://img.shields.io/badge/elixir-1.20+-purple.svg)](https://elixir-lang.org)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+[![Hex.pm](https://img.shields.io/hexpm/v/native_clipboard.svg)](https://hex.pm/packages/native_clipboard)
+
 Native OS clipboard access for Elixir through a precompiled Rustler NIF.
 
 `native_clipboard` reads and writes the real system clipboard (text, images,
@@ -137,10 +143,10 @@ mix ci
 ```
 
 `mix ci` runs the full quality gate: compile with warnings as errors, Elixir
-formatting, `cargo fmt --check`, Elixir and Rust tests, `cargo clippy` for the
-host plus the Linux and Windows cross targets, Credo, Dialyzer, ExDNA, Reach,
-and spec_lint. Run it before pushing; it mirrors the checks in
-`.github/workflows/ci.yml`.
+formatting, `cargo fmt --check`, Elixir tests with a 90% coverage threshold,
+Rust tests, `cargo clippy` for the host plus the Linux and Windows cross
+targets, Credo, Dialyzer, ExDNA, Reach, and spec_lint. Run it before pushing;
+it mirrors the checks in `.github/workflows/ci.yml`.
 
 Cross-target clippy requires the `x86_64-unknown-linux-gnu` and
 `x86_64-pc-windows-msvc` Rust targets (`rustup target add ...`). Run the
