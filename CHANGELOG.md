@@ -24,9 +24,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Windows support through the Win32 clipboard API: `CF_UNICODETEXT` reads and
   writes, PNG or DIB-as-BMP image reads, and `CF_HDROP` file paths.
 - Linux X11 read-only support through pure-Rust `x11rb`: text (UTF-8 or
-  Latin-1) and image reads, including `INCR` transfers and a shared 2 second
-  operation deadline. `set_text/1` and `get_file_paths/0` return
-  `{:error, :unsupported}`.
+  Latin-1, including `TARGETS`-refused fallback requests) and image reads,
+  including `INCR` transfers and a shared 2 second operation deadline. X11
+  reads use the local Unix socket or a deadline-bounded `localhost`/IP-literal
+  TCP connection; remote hostnames are not resolved. `set_text/1` and
+  `get_file_paths/0` return `{:error, :unsupported}`.
 - Precompiled Rustler NIF artifacts for macOS (arm64, x86_64), Windows (x64,
   arm64) and Linux X11 (x86_64, aarch64; GNU and musl), with opt-in source
   builds via `NATIVE_CLIPBOARD_BUILD=1` or

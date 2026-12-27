@@ -35,6 +35,41 @@ if match?({:win32, _}, :os.type()) do
       assert String.downcase(returned) == expected
     end
 
+    test "reads ANSI file paths copied to the clipboard" do
+      path = temp_path("txt")
+      File.write!(path, "x")
+      on_exit(fn -> File.rm(path) end)
+
+      run_powershell!("""
+      #{raw_clipboard_csharp()}
+      $path = [System.Text.Encoding]::ASCII.GetBytes('#{escape(path)}')
+      $data = New-Object byte[] (20 + $path.Length + 2)
+      [BitConverter]::GetBytes([uint32]20).CopyTo($data, 0)
+      [BitConverter]::GetBytes([uint32]0).CopyTo($data, 16)
+      $path.CopyTo($data, 20)
+      [NativeClipboardRaw]::Set(15, $data)
+      """)
+
+      assert {:ok, [returned]} = NativeClipboard.get_file_paths()
+      expected = path |> String.replace("/", "\\") |> String.downcase()
+      assert String.downcase(returned) == expected
+    end
+
+    test "reads raw PNG clipboard data" do
+      path = temp_path("png")
+      File.write!(path, @png)
+      on_exit(fn -> File.rm(path) end)
+
+      run_powershell!("""
+      #{raw_clipboard_csharp()}
+      $bytes = [System.IO.File]::ReadAllBytes('#{escape(path)}')
+      [NativeClipboardRaw]::SetRaw('PNG', $bytes)
+      """)
+
+      assert {:ok, %{data: data, mime_type: "image/png"}} = NativeClipboard.get_image()
+      assert data == @png
+    end
+
     test "reads images copied to the clipboard" do
       path = temp_path("png")
       File.write!(path, @png)
@@ -51,6 +86,39 @@ if match?({:win32, _}, :os.type()) do
       assert {:ok, %{data: data, mime_type: mime_type}} = NativeClipboard.get_image()
       assert mime_type in ["image/png", "image/bmp"]
       assert png?(data) or bmp?(data)
+    end
+
+    defp raw_clipboard_csharp do
+      """
+      Add-Type @"
+      using System;
+      using System.Runtime.InteropServices;
+      public static class NativeClipboardRaw {
+        [DllImport("user32.dll", SetLastError=true)] static extern bool OpenClipboard(IntPtr hWndNewOwner);
+        [DllImport("user32.dll", SetLastError=true)] static extern bool EmptyClipboard();
+        [DllImport("user32.dll", SetLastError=true)] static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+        [DllImport("user32.dll", SetLastError=true)] static extern IntPtr GlobalLock(IntPtr hMem);
+        [DllImport("user32.dll", SetLastError=true)] static extern bool GlobalUnlock(IntPtr hMem);
+        [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+        [DllImport("user32.dll", SetLastError=true)] static extern bool CloseClipboard();
+        [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint RegisterClipboardFormat(string lpszFormat);
+        public static void Set(uint format, byte[] data) {
+          IntPtr h = GlobalAlloc(0x0002, (UIntPtr)data.Length);
+          if (h == IntPtr.Zero) throw new Exception("GlobalAlloc failed");
+          IntPtr p = GlobalLock(h);
+          Marshal.Copy(data, 0, p, data.Length);
+          GlobalUnlock(h);
+          if (!OpenClipboard(IntPtr.Zero)) throw new Exception("OpenClipboard failed");
+          EmptyClipboard();
+          if (SetClipboardData(format, h) == IntPtr.Zero) { CloseClipboard(); throw new Exception("SetClipboardData failed"); }
+          CloseClipboard();
+        }
+        public static void SetRaw(string format, byte[] data) {
+          Set(RegisterClipboardFormat(format), data);
+        }
+      }
+      "@
+      """
     end
 
     defp clear_clipboard do

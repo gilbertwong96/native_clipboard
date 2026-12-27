@@ -114,6 +114,11 @@ not implemented in v1. Wayland sessions (even when XWayland sets `DISPLAY`)
 and headless Linux report `platform: :unsupported`, `backend: :unavailable`,
 and `false` for every capability boolean.
 
+X11 reads connect through the local Unix socket, or through a deadline-bounded
+TCP connection when `DISPLAY` is `localhost` or an IP literal. Remote hostnames
+are not resolved, so `DISPLAY=host:0` fails with an X11 connection error rather
+than blocking on DNS.
+
 ## Source builds
 
 Precompiled artifacts cover the targets listed above. To compile the NIF from

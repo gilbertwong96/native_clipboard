@@ -237,7 +237,7 @@ fn conversion_error() -> ClipboardError {
     }
 }
 
-/// Reads the width and height from a classic TIFF header, when present.
+/// Reads the width and height from a TIFF header (classic or BigTIFF), when present.
 #[cfg(any(target_os = "macos", test))]
 pub fn tiff_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     if data.len() < 8 {
@@ -264,29 +264,54 @@ pub fn tiff_dimensions(data: &[u8]) -> Option<(u32, u32)> {
             u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
         })
     };
+    let read_u64 = |offset: usize| -> Option<u64> {
+        let bytes = data.get(offset..offset.checked_add(8)?)?;
+        let mut raw = [0u8; 8];
+        raw.copy_from_slice(bytes);
+        Some(if little_endian {
+            u64::from_le_bytes(raw)
+        } else {
+            u64::from_be_bytes(raw)
+        })
+    };
 
-    if read_u16(2)? != 42 {
+    let magic = read_u16(2)?;
+    let big_tiff = magic == 43;
+    if magic != 42 && !big_tiff {
         return None;
     }
-    let ifd_offset = read_u32(4)? as usize;
-    let entry_count = read_u16(ifd_offset)? as usize;
-    let entries_start = ifd_offset.checked_add(2)?;
+
+    let (entry_count, entries_start, entry_size, value_offset) = if big_tiff {
+        let ifd_offset = usize::try_from(read_u64(8)?).ok()?;
+        let entry_count = usize::try_from(read_u64(ifd_offset)?).ok()?;
+        (entry_count, ifd_offset.checked_add(8)?, 20, 12)
+    } else {
+        let ifd_offset = read_u32(4)? as usize;
+        let entry_count = read_u16(ifd_offset)? as usize;
+        (entry_count, ifd_offset.checked_add(2)?, 12, 8)
+    };
+
     let mut width = None;
     let mut height = None;
-
     for index in 0..entry_count {
-        let entry = entries_start.checked_add(index.checked_mul(12)?)?;
-        if entry.checked_add(12)? > data.len() {
+        let entry = entries_start.checked_add(index.checked_mul(entry_size)?)?;
+        if entry.checked_add(entry_size)? > data.len() {
             break;
         }
         let tag = read_u16(entry)?;
         let field_type = read_u16(entry.checked_add(2)?)?;
-        if read_u32(entry.checked_add(4)?)? != 1 {
+        let count = if big_tiff {
+            read_u64(entry.checked_add(4)?)?
+        } else {
+            u64::from(read_u32(entry.checked_add(4)?)?)
+        };
+        if count != 1 {
             continue;
         }
         let value = match field_type {
-            3 => read_u16(entry.checked_add(8)?)? as u32,
-            4 => read_u32(entry.checked_add(8)?)?,
+            3 => read_u16(entry.checked_add(value_offset)?)? as u32,
+            4 => read_u32(entry.checked_add(value_offset)?)?,
+            16 if big_tiff => u32::try_from(read_u64(entry.checked_add(value_offset)?)?).ok()?,
             _ => continue,
         };
         match tag {
@@ -587,6 +612,28 @@ mod tests {
         data[30..32].copy_from_slice(&480u16.to_le_bytes());
 
         assert_eq!(tiff_dimensions(&data), Some((640, 480)));
+    }
+
+    #[test]
+    fn tiff_dimensions_reads_big_tiff_tags() {
+        let mut data = vec![0u8; 16 + 8 + 40];
+        data[..2].copy_from_slice(b"II");
+        data[2..4].copy_from_slice(&43u16.to_le_bytes());
+        data[4..6].copy_from_slice(&8u16.to_le_bytes());
+        data[8..16].copy_from_slice(&16u64.to_le_bytes());
+        data[16..24].copy_from_slice(&2u64.to_le_bytes());
+        // width = 1920 (SHORT inline)
+        data[24..26].copy_from_slice(&256u16.to_le_bytes());
+        data[26..28].copy_from_slice(&3u16.to_le_bytes());
+        data[28..36].copy_from_slice(&1u64.to_le_bytes());
+        data[36..38].copy_from_slice(&1920u16.to_le_bytes());
+        // height = 1080 (SHORT inline)
+        data[44..46].copy_from_slice(&257u16.to_le_bytes());
+        data[46..48].copy_from_slice(&3u16.to_le_bytes());
+        data[48..56].copy_from_slice(&1u64.to_le_bytes());
+        data[56..58].copy_from_slice(&1080u16.to_le_bytes());
+
+        assert_eq!(tiff_dimensions(&data), Some((1920, 1080)));
     }
 
     #[test]

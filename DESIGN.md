@@ -387,8 +387,14 @@ level.
 - Read flow: connect to X11, create a small hidden window, intern atoms
   (`CLIPBOARD`, `TARGETS`, `INCR`, text/image MIME types), request selection
   conversion, and read properties until completion or the 2 second deadline.
+- Connection addresses: the local X11 Unix socket, or `localhost` / IP-literal
+  `DISPLAY` values over TCP with a deadline-bounded `connect_timeout`. Remote
+  hostnames are not resolved (avoiding an unbounded DNS lookup) and return
+  `{:os_error, {:x11_connect, _}}`.
 - Text targets, in preference order: `text/plain;charset=utf-8`,
-  `UTF8_STRING`, `text/plain`, `STRING` (Latin-1 converted to UTF-8).
+  `text/plain;charset=UTF-8`, `UTF8_STRING`, `text/plain`, `STRING`
+  (`STRING` is Latin-1 converted to UTF-8; `text/plain` falls back to Latin-1
+  when it is not valid UTF-8).
 - Image targets, in preference order: `image/png`, `image/jpeg`,
   `image/webp`, `image/gif`, `image/bmp`, `image/tiff`.
 - Support X11 `INCR` transfer with the same 50 MiB cap as Pi's helper.

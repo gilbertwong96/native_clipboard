@@ -61,7 +61,7 @@ const IMAGE_TARGETS: [&str; 6] = [
 const PROPERTY_LONG_LENGTH: u32 = (MAX_CLIPBOARD_BYTES / 4 + 1) as u32;
 
 pub fn get_text(display: Option<&str>) -> Result<Option<String>, ClipboardError> {
-    let Some((target, data)) = read_selection(display, &TEXT_TARGETS, Some("UTF8_STRING"))? else {
+    let Some((target, data)) = read_selection(display, &TEXT_TARGETS, &TEXT_TARGETS)? else {
         return Ok(None);
     };
     if data.is_empty() {
@@ -85,7 +85,7 @@ pub fn get_text(display: Option<&str>) -> Result<Option<String>, ClipboardError>
 }
 
 pub fn get_image(display: Option<&str>) -> Result<Option<Image>, ClipboardError> {
-    let Some((mime_type, data)) = read_selection(display, &IMAGE_TARGETS, None)? else {
+    let Some((mime_type, data)) = read_selection(display, &IMAGE_TARGETS, &IMAGE_TARGETS)? else {
         return Ok(None);
     };
     if data.is_empty() {
@@ -104,32 +104,46 @@ pub fn get_file_paths(_display: Option<&str>) -> Result<Option<Vec<String>>, Cli
 }
 
 /// Reads the owned selection through `TARGETS` and returns the chosen target
-/// and its bytes. `fallback` is converted directly when the owner refuses the
-/// `TARGETS` request.
+/// and its bytes. When the owner refuses `TARGETS`, `fallbacks` are requested
+/// directly in preference order.
 fn read_selection(
     display: Option<&str>,
     preferences: &[&'static str],
-    fallback: Option<&'static str>,
+    fallbacks: &[&'static str],
 ) -> Result<Option<(&'static str, Vec<u8>)>, ClipboardError> {
     let session = Session::connect(display)?;
     if session.selection_owner()? == NONE {
         return Ok(None);
     }
 
-    let selected = match session.request(session.targets)? {
-        Some(property) => session.select_target(property, preferences)?,
-        None => match fallback {
-            Some(name) => session.target_atom(name).map(|atom| (atom, name)),
-            None => None,
-        },
-    };
-    let Some((target_atom, target_name)) = selected else {
-        return Ok(None);
+    let (target_name, property) = match session.request(session.targets)? {
+        Some(property) => {
+            let Some((target_atom, name)) = session.select_target(property, preferences)? else {
+                return Ok(None);
+            };
+            let Some(property) = session.request(target_atom)? else {
+                return Ok(None);
+            };
+            (name, property)
+        }
+        None => {
+            let mut selected = None;
+            for &name in fallbacks {
+                let Some(atom) = session.target_atom(name) else {
+                    continue;
+                };
+                if let Some(property) = session.request(atom)? {
+                    selected = Some((name, property));
+                    break;
+                }
+            }
+            let Some(selected) = selected else {
+                return Ok(None);
+            };
+            selected
+        }
     };
 
-    let Some(property) = session.request(target_atom)? else {
-        return Ok(None);
-    };
     let data = session.read_bytes(property)?;
     Ok(Some((target_name, data)))
 }
@@ -444,11 +458,12 @@ fn connect_connection(
         let (stream, (family, peer)) = match connect_address(&address, deadline) {
             Ok(connected) => connected,
             Err(error) => {
-                last_error = Some(if error.kind() == io::ErrorKind::TimedOut {
+                let error = if error.kind() == io::ErrorKind::TimedOut {
                     ClipboardError::Timeout
                 } else {
                     os_error(Step::X11Connect, raw_os_error(&error))
-                });
+                };
+                remember_connect_error(&mut last_error, error);
                 continue;
             }
         };
@@ -473,12 +488,21 @@ fn connect_connection(
                 return Ok((connection, root, depth));
             }
             Err(error) => {
-                last_error = Some(connect_error(error));
+                remember_connect_error(&mut last_error, connect_error(error));
             }
         }
     }
 
     Err(last_error.unwrap_or_else(|| os_error(Step::X11Connect, 0)))
+}
+
+fn remember_connect_error(last_error: &mut Option<ClipboardError>, error: ClipboardError) {
+    if matches!(last_error, Some(ClipboardError::Timeout))
+        && !matches!(error, ClipboardError::Timeout)
+    {
+        return;
+    }
+    *last_error = Some(error);
 }
 
 /// Connects one display address with the remaining deadline budget.

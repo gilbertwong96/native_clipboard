@@ -50,14 +50,18 @@ jobs:
         run: mix spec_lint
 
       - name: Run Elixir quality gates
-        if: runner.os == 'Linux'
         env:
           MIX_ENV: test
         run: |
           mix credo --strict
-          mix dialyzer
           mix ex_dna --max-clones 0
           mix reach.check --arch --smells
+
+      - name: Run Dialyzer
+        if: runner.os == 'Linux'
+        env:
+          MIX_ENV: test
+        run: mix dialyzer
 
       - name: Build docs
         if: runner.os == 'Linux'
