@@ -71,6 +71,8 @@ defmodule NativeClipboard.MixProject do
         "test",
         "cmd cargo test --manifest-path native/native_clipboard_nif/Cargo.toml",
         "cmd cargo clippy --manifest-path native/native_clipboard_nif/Cargo.toml --all-targets -- -D warnings",
+        "cmd cargo clippy --manifest-path native/native_clipboard_nif/Cargo.toml --target x86_64-unknown-linux-gnu --all-targets -- -D warnings",
+        "cmd cargo clippy --manifest-path native/native_clipboard_nif/Cargo.toml --target x86_64-pc-windows-msvc --all-targets -- -D warnings",
         "credo --strict",
         "dialyzer",
         "ex_dna --max-clones 0",

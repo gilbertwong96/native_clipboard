@@ -287,7 +287,7 @@ impl Session {
 
         let atoms = reply
             .value32()
-            .map(|values| values.map(Atom::from).collect())
+            .map(|values| values.collect())
             .unwrap_or_default();
         Ok(Some(atoms))
     }

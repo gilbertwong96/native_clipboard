@@ -108,14 +108,6 @@ not implemented in v1. Wayland sessions (even when XWayland sets `DISPLAY`)
 and headless Linux report `platform: :unsupported`, `backend: :unavailable`,
 and `false` for every capability boolean.
 
-## Fallback belongs to the consumer
-
-This library is native-only. It never shells out (`pbcopy`, `xclip`, `wl-copy`,
-`clip.exe`), never emits OSC 52, and has no fallback policy. A consumer such as
-a terminal UI should keep that chain in its own facade and fall back on any
-`{:error, _}` return, not only `:unavailable`, because a native call can fail
-for environmental reasons even when `capabilities/0` reports support.
-
 ## Source builds
 
 Precompiled artifacts cover the targets listed above. To compile the NIF from
@@ -145,8 +137,12 @@ mix ci
 ```
 
 `mix ci` runs the full quality gate: compile with warnings as errors, Elixir
-formatting, `cargo fmt --check`, Elixir and Rust tests, `cargo clippy`, Credo,
-Dialyzer, ExDNA, and Reach.
+formatting, `cargo fmt --check`, Elixir and Rust tests, `cargo clippy` for the
+host plus the Linux and Windows cross targets, Credo, Dialyzer, ExDNA, and
+Reach. Run it before pushing; it mirrors the checks in `.github/workflows/ci.yml`.
+
+Cross-target clippy requires the `x86_64-unknown-linux-gnu` and
+`x86_64-pc-windows-msvc` Rust targets (`rustup target add ...`).
 
 ## License
 
