@@ -95,10 +95,7 @@ if match?({:unix, :linux}, :os.type()) do
       assert_receive {^port, {:data, "READY\n"}}, 5_000
 
       on_exit(fn ->
-        with {:os_pid, os_pid} <- Port.info(port, :os_pid) do
-          System.cmd("kill", [Integer.to_string(os_pid)], stderr_to_stdout: true)
-        end
-
+        System.cmd("pkill", ["-f", helper], stderr_to_stdout: true)
         if Port.info(port), do: Port.close(port)
         Process.sleep(50)
       end)
@@ -132,6 +129,7 @@ if match?({:unix, :linux}, :os.type()) do
 
     defp clear_clipboard do
       System.cmd("pkill", ["-x", "xclip"], stderr_to_stdout: true)
+      System.cmd("pkill", ["-f", "native_clipboard_x11_owner"], stderr_to_stdout: true)
       Process.sleep(100)
     end
 
