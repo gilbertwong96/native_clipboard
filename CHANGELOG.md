@@ -6,13 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
-## 0.1.0 - 2026-12-27
+## 0.1.0 - 2026-12-28
 
 ### Added
 
 - `NativeClipboard` public API: `get_text/0`, `set_text/1`, `get_image/0` and
   `get_file_paths/0`, plus `available?/0` and `capabilities/0` for checking
   platform support before choosing the native path.
+- File-path reads return absolute UTF-8 paths (POSIX paths on macOS, Windows
+  paths on Windows), include directories, and preserve clipboard order.
 - Deterministic results: `{:ok, value}`, `{:ok, nil}` when the clipboard holds
   no value of the requested kind, and errors `:unavailable`, `:unsupported`,
   `:timeout`, `:too_large`, `{:os_error, {step, code}}` and
@@ -22,7 +24,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (TIFF pasteboard data is converted to PNG), and file URLs returned as POSIX
   paths.
 - Windows support through the Win32 clipboard API: `CF_UNICODETEXT` reads and
-  writes, PNG or DIB-as-BMP image reads, and `CF_HDROP` file paths.
+  writes, PNG or DIB/DIBV5-as-BMP image reads, and wide or ANSI `CF_HDROP` file
+  paths.
 - Linux X11 read-only support through pure-Rust `x11rb`: text (UTF-8 or
   Latin-1, including `TARGETS`-refused fallback requests) and image reads,
   including `INCR` transfers and a shared 2 second operation deadline. X11
