@@ -116,9 +116,15 @@ defmodule NativeClipboard.Backend.NativeTest do
 
         put_nif(NativeClipboard.StaleNIF)
         assert Native.get_text() == {:error, :unavailable}
-        assert Native.set_text("x") == {:error, :unavailable}
         assert Native.get_image() == {:error, :unavailable}
-        assert Native.get_file_paths() == {:error, :unavailable}
+
+        expected =
+          if platform == :linux_x11,
+            do: {:error, :unsupported},
+            else: {:error, :unavailable}
+
+        assert Native.set_text("x") == expected
+        assert Native.get_file_paths() == expected
       end
     end
   end
