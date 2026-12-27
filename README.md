@@ -142,7 +142,9 @@ host plus the Linux and Windows cross targets, Credo, Dialyzer, ExDNA, and
 Reach. Run it before pushing; it mirrors the checks in `.github/workflows/ci.yml`.
 
 Cross-target clippy requires the `x86_64-unknown-linux-gnu` and
-`x86_64-pc-windows-msvc` Rust targets (`rustup target add ...`).
+`x86_64-pc-windows-msvc` Rust targets (`rustup target add ...`). Run the
+OS-specific integration suites separately with `NATIVE_CLIPBOARD_INTEGRATION=1`
+(as in `.github/workflows/ci.yml`).
 
 ## License
 

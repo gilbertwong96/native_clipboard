@@ -31,7 +31,8 @@ if match?({:win32, _}, :os.type()) do
       run_powershell!("Set-Clipboard -Path '#{escape(path)}'")
 
       assert {:ok, [returned]} = NativeClipboard.get_file_paths()
-      assert String.downcase(returned) == String.downcase(path)
+      expected = path |> String.replace("/", "\\") |> String.downcase()
+      assert String.downcase(returned) == expected
     end
 
     test "reads images copied to the clipboard" do
