@@ -137,6 +137,17 @@ available in the dependency tree - it is declared as an optional dependency of
 building from source. Compiling this repository in `:dev` and `:test` builds
 from source by default (`config/config.exs`), so development requires Rust.
 
+## Development
+
+```sh
+mix deps.get
+mix ci
+```
+
+`mix ci` runs the full quality gate: compile with warnings as errors, Elixir
+formatting, `cargo fmt --check`, Elixir and Rust tests, `cargo clippy`, Credo,
+Dialyzer, ExDNA, and Reach.
+
 ## License
 
 MIT - see [LICENSE](LICENSE).

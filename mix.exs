@@ -11,7 +11,9 @@ defmodule NativeClipboard.MixProject do
       description: "Native OS clipboard access for Elixir via precompiled Rustler NIFs",
       source_url: "https://github.com/gilbertwong96/native_clipboard",
       package: package(),
-      deps: deps()
+      deps: deps(),
+      dialyzer: [plt_add_apps: [:ex_unit]],
+      aliases: aliases()
     ]
   end
 
@@ -22,9 +24,21 @@ defmodule NativeClipboard.MixProject do
     ]
   end
 
+  def cli do
+    [
+      preferred_envs: [ci: :test]
+    ]
+  end
+
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
+      {:ex_slop, "~> 0.4", only: [:dev, :test], runtime: false},
+      {:reach, "~> 2.0", only: [:dev, :test], runtime: false},
+      {:ex_dna, "~> 1.0", only: [:dev, :test], runtime: false},
+      {:dialyxir, "~> 1.0", only: [:dev, :test], runtime: false},
+      {:credo, "~> 1.0", only: [:dev, :test], runtime: false},
+      {:vibe_kit, "~> 0.1", only: [:dev, :test], runtime: false},
       {:rustler_precompiled, "~> 0.10"},
       {:rustler, ">= 0.0.0", optional: true}
     ]
@@ -44,6 +58,23 @@ defmodule NativeClipboard.MixProject do
         "LICENSE",
         "README.md",
         "mix.exs"
+      ]
+    ]
+  end
+
+  defp aliases() do
+    [
+      ci: [
+        "compile --warnings-as-errors",
+        "format --check-formatted",
+        "cmd cargo fmt --manifest-path native/native_clipboard_nif/Cargo.toml --check",
+        "test",
+        "cmd cargo test --manifest-path native/native_clipboard_nif/Cargo.toml",
+        "cmd cargo clippy --manifest-path native/native_clipboard_nif/Cargo.toml --all-targets -- -D warnings",
+        "credo --strict",
+        "dialyzer",
+        "ex_dna --max-clones 0",
+        "reach.check --arch --smells"
       ]
     ]
   end

@@ -31,8 +31,17 @@ jobs:
       - name: Check formatting
         run: mix format --check-formatted
 
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path native/native_clipboard_nif/Cargo.toml --check
+
       - name: Run unit tests
         run: mix test
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path native/native_clipboard_nif/Cargo.toml
+
+      - name: Run Rust clippy
+        run: cargo clippy --manifest-path native/native_clipboard_nif/Cargo.toml --all-targets -- -D warnings
 
       - name: Install X11 clipboard test dependencies
         if: runner.os == 'Linux'

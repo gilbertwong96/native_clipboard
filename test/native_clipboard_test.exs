@@ -94,9 +94,8 @@ defmodule NativeClipboardTest do
   end
 
   test "set_text/1 raises FunctionClauseError for non-binary input" do
-    # apply/3 keeps the literal out of the type checker, which otherwise warns
-    # about passing an integer where the spec expects a binary.
-    assert_raise FunctionClauseError, fn -> apply(NativeClipboard, :set_text, [123]) end
+    value = Application.get_env(:native_clipboard, :non_binary_input, 123)
+    assert_raise FunctionClauseError, fn -> NativeClipboard.set_text(value) end
   end
 
   test "get_image/0 returns the backend map" do
