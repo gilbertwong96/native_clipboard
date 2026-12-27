@@ -42,6 +42,10 @@ jobs:
           MIX_ENV: test
         run: mix spec_lint
 
+      - name: Build docs
+        if: runner.os == 'Linux'
+        run: MIX_ENV=dev mix docs --warnings-as-errors
+
       - name: Run Rust tests
         run: cargo test --manifest-path native/native_clipboard_nif/Cargo.toml
 

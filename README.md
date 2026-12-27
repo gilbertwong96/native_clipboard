@@ -155,4 +155,4 @@ OS-specific integration suites separately with `NATIVE_CLIPBOARD_INTEGRATION=1`
 
 ## License
 
-MIT - see [LICENSE](LICENSE).
+MIT

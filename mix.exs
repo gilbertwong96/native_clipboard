@@ -1,16 +1,20 @@
 defmodule NativeClipboard.MixProject do
   use Mix.Project
 
+  @version "0.1.0"
+  @source_url "https://github.com/gilbertwong96/native_clipboard"
+
   def project do
     [
       app: :native_clipboard,
-      version: "0.1.0",
+      version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
       test_ignore_filters: [~r"test/support/"],
       description: "Native OS clipboard access for Elixir via precompiled Rustler NIFs",
-      source_url: "https://github.com/gilbertwong96/native_clipboard",
+      source_url: @source_url,
       package: package(),
+      docs: docs(),
       deps: deps(),
       dialyzer: [plt_add_apps: [:ex_unit]],
       test_coverage: [
@@ -44,6 +48,7 @@ defmodule NativeClipboard.MixProject do
       {:credo, "~> 1.0", only: [:dev, :test], runtime: false},
       {:spec_lint, "~> 0.1", only: [:dev, :test], runtime: false},
       {:vibe_kit, "~> 0.1", only: [:dev, :test], runtime: false},
+      {:ex_doc, "~> 0.38", only: :dev, runtime: false},
       {:rustler_precompiled, "~> 0.10"},
       {:rustler, ">= 0.0.0", optional: true}
     ]
@@ -52,7 +57,7 @@ defmodule NativeClipboard.MixProject do
   defp package do
     [
       licenses: ["MIT"],
-      links: %{"GitHub" => "https://github.com/gilbertwong96/native_clipboard"},
+      links: %{"GitHub" => @source_url},
       files: [
         "lib",
         "native/native_clipboard_nif/src",
@@ -60,10 +65,21 @@ defmodule NativeClipboard.MixProject do
         "native/native_clipboard_nif/Cargo.toml",
         "native/native_clipboard_nif/Cargo.lock",
         "checksum-*.exs",
+        ".formatter.exs",
+        "CHANGELOG.md",
         "LICENSE",
         "README.md",
         "mix.exs"
       ]
+    ]
+  end
+
+  defp docs do
+    [
+      main: "readme",
+      extras: ["README.md", "CHANGELOG.md"],
+      source_url: @source_url,
+      source_ref: "v#{@version}"
     ]
   end
 
