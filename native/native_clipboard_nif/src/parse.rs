@@ -1,6 +1,8 @@
 //! Parsing helpers shared by the platform backends.
 
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 use crate::clipboard::MAX_CLIPBOARD_BYTES;
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 use crate::error::ClipboardError;
 #[cfg(any(target_os = "windows", test))]
 use crate::error::{Step, TextOrigin};
@@ -40,33 +42,43 @@ pub fn string_to_utf16_nul(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Parses a `CF_HDROP` payload into its file paths.
+/// Splits a `CF_HDROP` payload into its wide flag and path-list bytes.
 #[cfg(any(target_os = "windows", test))]
-pub fn parse_dropfiles(bytes: &[u8]) -> Result<Vec<String>, ClipboardError> {
+pub fn dropfiles_payload(bytes: &[u8]) -> Result<(bool, &[u8]), ClipboardError> {
     if bytes.len() < DROPFILES_HEADER {
         return Err(malformed_dropfiles());
     }
 
     let p_files = read_u32(bytes, 0, malformed_dropfiles)? as usize;
-    let wide = read_u32(bytes, 16, malformed_dropfiles)?;
-    if wide == 0 {
-        return Err(ClipboardError::Unsupported);
-    }
-    if p_files < DROPFILES_HEADER || p_files > bytes.len() {
+    let wide = read_u32(bytes, 16, malformed_dropfiles)? != 0;
+    if p_files < DROPFILES_HEADER || p_files > bytes.len() || (wide && !p_files.is_multiple_of(2)) {
         return Err(malformed_dropfiles());
     }
 
-    let units: Vec<u16> = bytes[p_files..]
+    Ok((wide, &bytes[p_files..]))
+}
+
+/// Converts UTF-16LE bytes into code units, ignoring an odd trailing padding byte.
+#[cfg(any(target_os = "windows", test))]
+pub fn utf16le_units(bytes: &[u8]) -> Vec<u16> {
+    bytes
         .as_chunks::<2>()
         .0
         .iter()
         .map(|pair| u16::from_le_bytes(*pair))
-        .collect();
+        .collect()
+}
 
+/// Parses a double-NUL-terminated UTF-16 path list.
+#[cfg(any(target_os = "windows", test))]
+pub fn parse_utf16_paths(units: &[u16]) -> Result<Vec<String>, ClipboardError> {
     let mut paths = Vec::new();
     let mut start = 0;
     loop {
-        let Some(len) = units[start..].iter().position(|&unit| unit == 0) else {
+        let Some(len) = units
+            .get(start..)
+            .and_then(|rest| rest.iter().position(|&unit| unit == 0))
+        else {
             return Err(malformed_dropfiles());
         };
         if len == 0 {
@@ -74,6 +86,50 @@ pub fn parse_dropfiles(bytes: &[u8]) -> Result<Vec<String>, ClipboardError> {
         }
         paths.push(utf16_to_string(&units[start..start + len])?);
         start += len + 1;
+    }
+}
+
+/// Parses a wide `CF_HDROP` payload into its file paths.
+#[cfg(test)]
+pub fn parse_dropfiles(bytes: &[u8]) -> Result<Vec<String>, ClipboardError> {
+    let (wide, payload) = dropfiles_payload(bytes)?;
+    if !wide {
+        return Err(ClipboardError::Unsupported);
+    }
+    parse_utf16_paths(&utf16le_units(payload))
+}
+
+/// Truncates PNG data at the end of its IEND chunk, dropping allocator padding.
+#[cfg(any(target_os = "windows", test))]
+pub fn trim_png_padding(mut data: Vec<u8>) -> Vec<u8> {
+    if let Some(end) = png_end(&data) {
+        data.truncate(end);
+    }
+    data
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn png_end(data: &[u8]) -> Option<usize> {
+    const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if data.len() < 8 || &data[..8] != PNG_SIGNATURE {
+        return None;
+    }
+
+    let mut offset = 8;
+    loop {
+        if data.len().saturating_sub(offset) < 12 {
+            return None;
+        }
+        let length = u32::from_be_bytes(data.get(offset..offset + 4)?.try_into().ok()?) as usize;
+        let chunk_type = data.get(offset + 4..offset + 8)?;
+        let end = offset.checked_add(12)?.checked_add(length)?;
+        if end > data.len() {
+            return None;
+        }
+        if chunk_type == b"IEND" {
+            return Some(end);
+        }
+        offset = end;
     }
 }
 
@@ -149,7 +205,8 @@ fn palette_entries(bpp: u16) -> usize {
 
 #[cfg(any(target_os = "windows", test))]
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, ClipboardError> {
-    let pair = bytes.get(offset..offset + 2).ok_or_else(conversion_error)?;
+    let end = offset.checked_add(2).ok_or_else(conversion_error)?;
+    let pair = bytes.get(offset..end).ok_or_else(conversion_error)?;
     Ok(u16::from_le_bytes([pair[0], pair[1]]))
 }
 
@@ -159,7 +216,8 @@ fn read_u32(
     offset: usize,
     error: fn() -> ClipboardError,
 ) -> Result<u32, ClipboardError> {
-    let quad = bytes.get(offset..offset + 4).ok_or_else(error)?;
+    let end = offset.checked_add(4).ok_or_else(error)?;
+    let quad = bytes.get(offset..end).ok_or_else(error)?;
     Ok(u32::from_le_bytes([quad[0], quad[1], quad[2], quad[3]]))
 }
 
@@ -177,6 +235,68 @@ fn conversion_error() -> ClipboardError {
         step: Step::ImageConvert,
         code: 0,
     }
+}
+
+/// Reads the width and height from a classic TIFF header, when present.
+#[cfg(any(target_os = "macos", test))]
+pub fn tiff_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 8 {
+        return None;
+    }
+    let little_endian = match &data[..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let read_u16 = |offset: usize| -> Option<u16> {
+        let bytes = data.get(offset..offset.checked_add(2)?)?;
+        Some(if little_endian {
+            u16::from_le_bytes([bytes[0], bytes[1]])
+        } else {
+            u16::from_be_bytes([bytes[0], bytes[1]])
+        })
+    };
+    let read_u32 = |offset: usize| -> Option<u32> {
+        let bytes = data.get(offset..offset.checked_add(4)?)?;
+        Some(if little_endian {
+            u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        } else {
+            u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        })
+    };
+
+    if read_u16(2)? != 42 {
+        return None;
+    }
+    let ifd_offset = read_u32(4)? as usize;
+    let entry_count = read_u16(ifd_offset)? as usize;
+    let entries_start = ifd_offset.checked_add(2)?;
+    let mut width = None;
+    let mut height = None;
+
+    for index in 0..entry_count {
+        let entry = entries_start.checked_add(index.checked_mul(12)?)?;
+        if entry.checked_add(12)? > data.len() {
+            break;
+        }
+        let tag = read_u16(entry)?;
+        let field_type = read_u16(entry.checked_add(2)?)?;
+        if read_u32(entry.checked_add(4)?)? != 1 {
+            continue;
+        }
+        let value = match field_type {
+            3 => read_u16(entry.checked_add(8)?)? as u32,
+            4 => read_u32(entry.checked_add(8)?)?,
+            _ => continue,
+        };
+        match tag {
+            256 => width = Some(value),
+            257 => height = Some(value),
+            _ => {}
+        }
+    }
+
+    Some((width?, height?))
 }
 
 /// Decodes ISO-8859-1 (Latin-1) bytes, the encoding of the X11 `STRING` target.
@@ -424,6 +544,54 @@ mod tests {
 
         assert_eq!(buffer.push(b"x"), Err(ClipboardError::TooLarge));
         assert_eq!(buffer.into_bytes().len(), MAX_CLIPBOARD_BYTES);
+    }
+
+    #[test]
+    fn parse_dropfiles_rejects_unaligned_wide_offset() {
+        let mut bytes = dropfiles(&["C:\\a"], true);
+        bytes[0..4].copy_from_slice(&21u32.to_le_bytes());
+
+        assert_eq!(parse_dropfiles(&bytes), Err(malformed_dropfiles()));
+    }
+
+    #[test]
+    fn trim_png_padding_removes_bytes_after_iend() {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82]);
+        png.extend_from_slice(&[0, 0, 0]);
+
+        assert_eq!(trim_png_padding(png.clone()), png[..20].to_vec());
+    }
+
+    #[test]
+    fn trim_png_padding_keeps_malformed_data() {
+        let data = b"not a png".to_vec();
+
+        assert_eq!(trim_png_padding(data.clone()), data);
+    }
+
+    #[test]
+    fn tiff_dimensions_reads_little_endian_tags() {
+        let mut data = vec![0u8; 8 + 2 + 24];
+        data[..2].copy_from_slice(b"II");
+        data[2..4].copy_from_slice(&42u16.to_le_bytes());
+        data[4..8].copy_from_slice(&8u32.to_le_bytes());
+        data[8..10].copy_from_slice(&2u16.to_le_bytes());
+        data[10..12].copy_from_slice(&256u16.to_le_bytes());
+        data[12..14].copy_from_slice(&3u16.to_le_bytes());
+        data[14..18].copy_from_slice(&1u32.to_le_bytes());
+        data[18..20].copy_from_slice(&640u16.to_le_bytes());
+        data[22..24].copy_from_slice(&257u16.to_le_bytes());
+        data[24..26].copy_from_slice(&3u16.to_le_bytes());
+        data[26..30].copy_from_slice(&1u32.to_le_bytes());
+        data[30..32].copy_from_slice(&480u16.to_le_bytes());
+
+        assert_eq!(tiff_dimensions(&data), Some((640, 480)));
+    }
+
+    #[test]
+    fn tiff_dimensions_ignores_non_tiff_data() {
+        assert_eq!(tiff_dimensions(b"not a tiff"), None);
     }
 
     fn dropfiles(paths: &[&str], wide: bool) -> Vec<u8> {

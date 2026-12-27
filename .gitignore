@@ -30,3 +30,6 @@ native_clipboard-*.tar
 /native/*/target/
 /priv/native/
 
+# Dialyzer PLTs and downloaded release checksums
+/priv/plts/
+/checksum-*.exs

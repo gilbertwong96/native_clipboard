@@ -30,6 +30,16 @@ defmodule NativeClipboard.Backend.NativeTest do
                "DISPLAY" => ":0",
                "XDG_SESSION_TYPE" => "x11"
              }) == :linux_x11
+
+      assert Native.platform_for({:unix, :linux}, %{
+               "DISPLAY" => ":0",
+               "XDG_SESSION_TYPE" => "Wayland"
+             }) == :unsupported
+
+      assert Native.platform_for({:unix, :linux}, %{
+               "DISPLAY" => ":0",
+               "WAYLAND_DISPLAY" => ""
+             }) == :linux_x11
     end
 
     test "unsupported operating systems map to :unsupported" do
@@ -103,6 +113,12 @@ defmodule NativeClipboard.Backend.NativeTest do
         put_nif(NativeClipboard.MissingNIF)
         assert %{backend: :unavailable} = Native.capabilities()
         assert Native.get_text() == {:error, :unavailable}
+
+        put_nif(NativeClipboard.StaleNIF)
+        assert Native.get_text() == {:error, :unavailable}
+        assert Native.set_text("x") == {:error, :unavailable}
+        assert Native.get_image() == {:error, :unavailable}
+        assert Native.get_file_paths() == {:error, :unavailable}
       end
     end
   end

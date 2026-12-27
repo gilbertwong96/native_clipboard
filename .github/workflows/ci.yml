@@ -25,6 +25,13 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Dialyzer PLTs
+        if: runner.os == 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: priv/plts
+          key: plts-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+
       - name: Install dependencies
         run: mix deps.get
 
@@ -41,6 +48,16 @@ jobs:
         env:
           MIX_ENV: test
         run: mix spec_lint
+
+      - name: Run Elixir quality gates
+        if: runner.os == 'Linux'
+        env:
+          MIX_ENV: test
+        run: |
+          mix credo --strict
+          mix dialyzer
+          mix ex_dna --max-clones 0
+          mix reach.check --arch --smells
 
       - name: Build docs
         if: runner.os == 'Linux'
@@ -65,6 +82,12 @@ jobs:
         env:
           NATIVE_CLIPBOARD_INTEGRATION: "1"
         run: mix test test/integration/windows_clipboard_test.exs
+
+      - name: Run macOS integration tests
+        if: runner.os == 'macOS'
+        env:
+          NATIVE_CLIPBOARD_INTEGRATION: "1"
+        run: mix test test/integration/macos_clipboard_test.exs
 
       - name: Export coverage as lcov
         if: runner.os == 'Linux'

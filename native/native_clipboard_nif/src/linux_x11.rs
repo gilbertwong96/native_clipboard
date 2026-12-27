@@ -3,12 +3,12 @@
 //! A read shares one two second deadline. The connection reads through
 //! [`DeadlineStream`], which returns an I/O timeout once the deadline passes so
 //! x11rb's reply waits cannot block forever; event waits poll non-blockingly
-//! against the same deadline. The deadline starts once a connection stream is
-//! established, so a hostname `DISPLAY` (`host:0`), which opens a TCP socket in
-//! `DefaultStream::connect`, is bounded only by the operating system's connect
-//! timeout rather than by this deadline.
+//! against the same deadline. Hostname `DISPLAY` values (`host:0`, TCP) use
+//! `TcpStream::connect_timeout` with the remaining deadline, and the deadline
+//! is created before connecting so connection setup consumes the same budget.
 
 use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::os::fd::AsFd;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,8 +20,8 @@ use x11rb::protocol::xproto::{
     WindowClass,
 };
 use x11rb::protocol::Event;
-use x11rb::reexports::x11rb_protocol::parse_display::parse_display;
-use x11rb::reexports::x11rb_protocol::xauth::get_auth;
+use x11rb::reexports::x11rb_protocol::parse_display::{parse_display, ConnectAddress};
+use x11rb::reexports::x11rb_protocol::xauth::{get_auth, Family};
 use x11rb::rust_connection::{DefaultStream, PollMode, RustConnection, Stream};
 use x11rb::utils::RawFdContainer;
 use x11rb::x11_utils::X11Error;
@@ -38,8 +38,9 @@ const DEADLINE: Duration = Duration::from_millis(2000);
 const POLL_INTERVAL: Duration = Duration::from_millis(1);
 
 /// Text targets in preference order.
-const TEXT_TARGETS: [&str; 4] = [
+const TEXT_TARGETS: [&str; 5] = [
     "text/plain;charset=utf-8",
+    "text/plain;charset=UTF-8",
     "UTF8_STRING",
     "text/plain",
     "STRING",
@@ -59,24 +60,32 @@ const IMAGE_TARGETS: [&str; 6] = [
 /// property is detected without transferring all of it.
 const PROPERTY_LONG_LENGTH: u32 = (MAX_CLIPBOARD_BYTES / 4 + 1) as u32;
 
-pub fn get_text() -> Result<Option<String>, ClipboardError> {
-    let Some((target, data)) = read_selection(&TEXT_TARGETS, Some("UTF8_STRING"))? else {
+pub fn get_text(display: Option<&str>) -> Result<Option<String>, ClipboardError> {
+    let Some((target, data)) = read_selection(display, &TEXT_TARGETS, Some("UTF8_STRING"))? else {
         return Ok(None);
     };
     if data.is_empty() {
         return Ok(Some(String::new()));
     }
 
-    let text = if target == "STRING" {
-        latin1_to_utf8(&data)
-    } else {
-        String::from_utf8(data).map_err(|_| ClipboardError::InvalidText(TextOrigin::Clipboard))?
+    let text = match target {
+        "STRING" => latin1_to_utf8(&data),
+        "text/plain" => match String::from_utf8(data) {
+            Ok(text) => text,
+            // ICCCM owners historically served text/plain as Latin-1.
+            Err(error) => latin1_to_utf8(error.as_bytes()),
+        },
+        _ => String::from_utf8(data)
+            .map_err(|_| ClipboardError::InvalidText(TextOrigin::Clipboard))?,
     };
+    if text.len() > MAX_CLIPBOARD_BYTES {
+        return Err(ClipboardError::TooLarge);
+    }
     Ok(Some(text))
 }
 
-pub fn get_image() -> Result<Option<Image>, ClipboardError> {
-    let Some((mime_type, data)) = read_selection(&IMAGE_TARGETS, None)? else {
+pub fn get_image(display: Option<&str>) -> Result<Option<Image>, ClipboardError> {
+    let Some((mime_type, data)) = read_selection(display, &IMAGE_TARGETS, None)? else {
         return Ok(None);
     };
     if data.is_empty() {
@@ -86,11 +95,11 @@ pub fn get_image() -> Result<Option<Image>, ClipboardError> {
     Ok(Some(Image { data, mime_type }))
 }
 
-pub fn set_text(_text: &str) -> Result<(), ClipboardError> {
+pub fn set_text(_text: &str, _display: Option<&str>) -> Result<(), ClipboardError> {
     Err(ClipboardError::Unsupported)
 }
 
-pub fn get_file_paths() -> Result<Option<Vec<String>>, ClipboardError> {
+pub fn get_file_paths(_display: Option<&str>) -> Result<Option<Vec<String>>, ClipboardError> {
     Err(ClipboardError::Unsupported)
 }
 
@@ -98,10 +107,11 @@ pub fn get_file_paths() -> Result<Option<Vec<String>>, ClipboardError> {
 /// and its bytes. `fallback` is converted directly when the owner refuses the
 /// `TARGETS` request.
 fn read_selection(
+    display: Option<&str>,
     preferences: &[&'static str],
     fallback: Option<&'static str>,
 ) -> Result<Option<(&'static str, Vec<u8>)>, ClipboardError> {
-    let session = Session::connect()?;
+    let session = Session::connect(display)?;
     if session.selection_owner()? == NONE {
         return Ok(None);
     }
@@ -137,9 +147,9 @@ struct Session {
 }
 
 impl Session {
-    fn connect() -> Result<Self, ClipboardError> {
+    fn connect(display: Option<&str>) -> Result<Self, ClipboardError> {
         let deadline = Instant::now() + DEADLINE;
-        let (connection, root, depth) = connect_connection(deadline)?;
+        let (connection, root, depth) = connect_connection(display, deadline)?;
 
         let window = connection.generate_id().map_err(id_error)?;
         connection
@@ -403,19 +413,42 @@ impl Stream for DeadlineStream {
     }
 }
 
+/// Resolves only IP literals and `localhost`, avoiding unbounded DNS lookup.
+fn display_host_addresses(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+    if let Ok(address) = host.parse::<IpAddr>() {
+        return Ok(vec![SocketAddr::new(address, port)]);
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return Ok(vec![
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
+        ]);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "hostname DISPLAY requires an IP literal or localhost",
+    ))
+}
+
 /// Connects with display authentication and the shared deadline.
 fn connect_connection(
+    display: Option<&str>,
     deadline: Instant,
 ) -> Result<(RustConnection<DeadlineStream>, Window, u8), ClipboardError> {
-    let display = parse_display(None).map_err(|_| os_error(Step::X11Connect, 0))?;
+    let display = display.ok_or_else(|| os_error(Step::X11Connect, 0))?;
+    let display = parse_display(Some(display)).map_err(|_| os_error(Step::X11Connect, 0))?;
     let screen = usize::from(display.screen);
-    let mut last_error: Option<io::Error> = None;
+    let mut last_error: Option<ClipboardError> = None;
 
     for address in display.connect_instruction() {
-        let (stream, family, peer) = match DefaultStream::connect(&address) {
-            Ok((stream, (family, peer))) => (stream, family, peer),
+        let (stream, (family, peer)) = match connect_address(&address, deadline) {
+            Ok(connected) => connected,
             Err(error) => {
-                last_error = Some(error);
+                last_error = Some(if error.kind() == io::ErrorKind::TimedOut {
+                    ClipboardError::Timeout
+                } else {
+                    os_error(Step::X11Connect, raw_os_error(&error))
+                });
                 continue;
             }
         };
@@ -428,22 +461,59 @@ fn connect_connection(
             deadline,
         };
 
-        let connection =
-            RustConnection::connect_to_stream_with_auth_info(stream, screen, auth_name, auth_data)
-                .map_err(connect_error)?;
-        let (root, depth) = {
-            let Some(screen) = connection.setup().roots.get(screen) else {
-                return Err(os_error(Step::X11Connect, 0));
-            };
-            (screen.root, screen.root_depth)
-        };
-        return Ok((connection, root, depth));
+        match RustConnection::connect_to_stream_with_auth_info(stream, screen, auth_name, auth_data)
+        {
+            Ok(connection) => {
+                let (root, depth) = {
+                    let Some(screen) = connection.setup().roots.get(screen) else {
+                        return Err(os_error(Step::X11Connect, 0));
+                    };
+                    (screen.root, screen.root_depth)
+                };
+                return Ok((connection, root, depth));
+            }
+            Err(error) => {
+                last_error = Some(connect_error(error));
+            }
+        }
     }
 
-    let code = last_error
-        .and_then(|error| error.raw_os_error())
-        .map_or(0, i64::from);
-    Err(os_error(Step::X11Connect, code))
+    Err(last_error.unwrap_or_else(|| os_error(Step::X11Connect, 0)))
+}
+
+/// Connects one display address with the remaining deadline budget.
+fn connect_address(
+    address: &ConnectAddress<'_>,
+    deadline: Instant,
+) -> Result<(DefaultStream, (Family, Vec<u8>)), io::Error> {
+    match address {
+        ConnectAddress::Hostname(host, port) => {
+            let mut last_error = None;
+            for socket_addr in display_host_addresses(host, *port)? {
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "X11 deadline expired",
+                    ));
+                };
+                match TcpStream::connect_timeout(&socket_addr, remaining) {
+                    Ok(stream) => return DefaultStream::from_tcp_stream(stream),
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            Err(last_error.unwrap_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::AddrNotAvailable,
+                    "no address for display host",
+                )
+            }))
+        }
+        ConnectAddress::Socket(_) => DefaultStream::connect(address),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported X11 connection address",
+        )),
+    }
 }
 
 fn intern(connection: &RustConnection<DeadlineStream>, name: &str) -> Result<Atom, ClipboardError> {

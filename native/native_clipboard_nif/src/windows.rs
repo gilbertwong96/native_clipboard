@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use windows::core::w;
 use windows::Win32::Foundation::{GetLastError, GlobalFree, HANDLE, HGLOBAL, HINSTANCE, HWND};
+use windows::Win32::Globalization::{MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
@@ -22,13 +23,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::clipboard::{Image, MAX_CLIPBOARD_BYTES};
-use crate::error::{ClipboardError, Step};
+use crate::error::{ClipboardError, Step, TextOrigin};
 use crate::parse;
 
 const OPEN_ATTEMPTS: usize = 10;
 const OPEN_RETRY_DELAY: Duration = Duration::from_millis(5);
 
-pub fn get_text() -> Result<Option<String>, ClipboardError> {
+pub fn get_text(_display: Option<&str>) -> Result<Option<String>, ClipboardError> {
     let format = CF_UNICODETEXT.0 as u32;
     if !is_format_available(format) {
         return Ok(None);
@@ -46,10 +47,14 @@ pub fn get_text() -> Result<Option<String>, ClipboardError> {
         .map(|pair| u16::from_le_bytes(*pair))
         .take_while(|&unit| unit != 0)
         .collect();
-    parse::utf16_to_string(&units).map(Some)
+    let text = parse::utf16_to_string(&units)?;
+    if text.len() > MAX_CLIPBOARD_BYTES {
+        return Err(ClipboardError::TooLarge);
+    }
+    Ok(Some(text))
 }
 
-pub fn set_text(text: &str) -> Result<(), ClipboardError> {
+pub fn set_text(text: &str, _display: Option<&str>) -> Result<(), ClipboardError> {
     if text.len() > MAX_CLIPBOARD_BYTES {
         return Err(ClipboardError::TooLarge);
     }
@@ -85,7 +90,7 @@ pub fn set_text(text: &str) -> Result<(), ClipboardError> {
     Ok(())
 }
 
-pub fn get_image() -> Result<Option<Image>, ClipboardError> {
+pub fn get_image(_display: Option<&str>) -> Result<Option<Image>, ClipboardError> {
     let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
     let png_available = png_format != 0 && is_format_available(png_format);
     let dibv5_available = is_format_available(CF_DIBV5.0 as u32);
@@ -97,28 +102,47 @@ pub fn get_image() -> Result<Option<Image>, ClipboardError> {
     let _clipboard = ClipboardGuard::open(None)?;
 
     if png_available {
-        if let Some(data) = clipboard_bytes(png_format, Step::ImageRead)? {
-            return Ok(Some(Image {
-                data,
-                mime_type: "image/png",
-            }));
+        if let Some(data) = read_image_candidate(png_format)? {
+            if !data.is_empty() {
+                return Ok(Some(Image {
+                    data: parse::trim_png_padding(data),
+                    mime_type: "image/png",
+                }));
+            }
         }
     }
-    if dibv5_available {
-        if let Some(dib) = clipboard_bytes(CF_DIBV5.0 as u32, Step::ImageRead)? {
-            return dib_to_bmp_image(&dib);
+
+    let mut conversion_error = None;
+    for (available, format) in [(dibv5_available, CF_DIBV5), (dib_available, CF_DIB)] {
+        if available {
+            if let Some(dib) = read_image_candidate(format.0 as u32)? {
+                if !dib.is_empty() {
+                    match dib_to_bmp_image(&dib) {
+                        Ok(Some(image)) => return Ok(Some(image)),
+                        Ok(None) => {}
+                        Err(
+                            error @ ClipboardError::OsError {
+                                step: Step::ImageConvert,
+                                ..
+                            },
+                        ) => {
+                            conversion_error = Some(error);
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
         }
     }
-    if dib_available {
-        if let Some(dib) = clipboard_bytes(CF_DIB.0 as u32, Step::ImageRead)? {
-            return dib_to_bmp_image(&dib);
-        }
+
+    if let Some(error) = conversion_error {
+        return Err(error);
     }
 
     Ok(None)
 }
 
-pub fn get_file_paths() -> Result<Option<Vec<String>>, ClipboardError> {
+pub fn get_file_paths(_display: Option<&str>) -> Result<Option<Vec<String>>, ClipboardError> {
     let format = CF_HDROP.0 as u32;
     if !is_format_available(format) {
         return Ok(None);
@@ -128,13 +152,59 @@ pub fn get_file_paths() -> Result<Option<Vec<String>>, ClipboardError> {
     let Some(bytes) = clipboard_bytes(format, Step::ClipboardRead)? else {
         return Ok(None);
     };
-
-    let paths = parse::parse_dropfiles(&bytes)?;
-    if paths.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(paths))
+    if bytes.is_empty() {
+        return Ok(None);
     }
+
+    let (wide, payload) = parse::dropfiles_payload(&bytes)?;
+    let units = if wide {
+        parse::utf16le_units(payload)
+    } else {
+        ansi_to_utf16(payload)?
+    };
+    let paths = parse::parse_utf16_paths(&units)?;
+    if paths.is_empty() {
+        return Ok(None);
+    }
+
+    let total_bytes = paths
+        .iter()
+        .fold(0usize, |total, path| total.saturating_add(path.len()));
+    if total_bytes > MAX_CLIPBOARD_BYTES {
+        return Err(ClipboardError::TooLarge);
+    }
+
+    Ok(Some(paths))
+}
+
+fn read_image_candidate(format: u32) -> Result<Option<Vec<u8>>, ClipboardError> {
+    match clipboard_bytes(format, Step::ImageRead) {
+        Err(ClipboardError::OsError {
+            step: Step::ImageRead,
+            ..
+        }) => Ok(None),
+        result => result,
+    }
+}
+
+fn ansi_to_utf16(bytes: &[u8]) -> Result<Vec<u16>, ClipboardError> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let flags = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
+    let length = unsafe { MultiByteToWideChar(CP_ACP, flags, bytes, None) };
+    if length <= 0 {
+        return Err(ClipboardError::InvalidText(TextOrigin::Clipboard));
+    }
+
+    let mut units = vec![0u16; length as usize];
+    let written = unsafe { MultiByteToWideChar(CP_ACP, flags, bytes, Some(&mut units)) };
+    if written <= 0 {
+        return Err(ClipboardError::InvalidText(TextOrigin::Clipboard));
+    }
+    units.truncate(written as usize);
+    Ok(units)
 }
 
 fn dib_to_bmp_image(dib: &[u8]) -> Result<Option<Image>, ClipboardError> {
@@ -216,7 +286,7 @@ fn clipboard_bytes(format: u32, step: Step) -> Result<Option<Vec<u8>>, Clipboard
     let global = HGLOBAL(handle.0);
     let size = unsafe { GlobalSize(global) };
     if size == 0 {
-        return Ok(None);
+        return Ok(Some(Vec::new()));
     }
     if size > MAX_CLIPBOARD_BYTES {
         return Err(ClipboardError::TooLarge);

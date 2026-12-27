@@ -40,40 +40,11 @@ if match?({:unix, :linux}, :os.type()) do
     end
 
     test "reports a stale DISPLAY as an X11 connection error" do
-      script =
-        "IO.puts(\"RESULT:\" <> Base.encode64(:erlang.term_to_binary(NativeClipboard.get_text())))"
+      put_env("WAYLAND_DISPLAY", nil)
+      put_env("XDG_SESSION_TYPE", "x11")
+      put_env("DISPLAY", ":99999")
 
-      {output, status} =
-        System.cmd(
-          System.find_executable("mix"),
-          ["run", "--no-compile", "--no-start", "-e", script],
-          cd: File.cwd!(),
-          env: [
-            {"MIX_ENV", "test"},
-            {"DISPLAY", ":99999"},
-            {"WAYLAND_DISPLAY", nil},
-            {"XDG_SESSION_TYPE", "x11"}
-          ],
-          stderr_to_stdout: true
-        )
-
-      assert status == 0, "mix run failed: #{output}"
-
-      line =
-        output
-        |> String.split("\n")
-        |> Enum.find(&String.starts_with?(&1, "RESULT:"))
-
-      assert line, "mix run output missing RESULT: #{output}"
-
-      result =
-        line
-        |> String.trim_leading("RESULT:")
-        |> String.trim()
-        |> Base.decode64!()
-        |> :erlang.binary_to_term()
-
-      assert {:error, {:os_error, {:x11_connect, _}}} = result
+      assert {:error, {:os_error, {:x11_connect, _}}} = NativeClipboard.get_text()
     end
 
     test "reports unsupported operations" do
@@ -109,6 +80,20 @@ if match?({:unix, :linux}, :os.type()) do
       System.cmd("pkill", ["-x", "xclip"], stderr_to_stdout: true)
       Process.sleep(100)
     end
+
+    defp put_env(key, value) do
+      previous = System.get_env(key)
+      on_exit(fn -> restore_env(key, previous) end)
+
+      if value do
+        System.put_env(key, value)
+      else
+        System.delete_env(key)
+      end
+    end
+
+    defp restore_env(key, nil), do: System.delete_env(key)
+    defp restore_env(key, value), do: System.put_env(key, value)
 
     defp temp_path(ext) do
       Path.join(

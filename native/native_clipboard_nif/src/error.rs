@@ -131,10 +131,7 @@ impl Encoder for TextOrigin {
 pub enum ClipboardError {
     #[allow(dead_code)] // Elixir maps an unavailable backend before calling the NIF.
     Unavailable,
-    #[cfg_attr(
-        not(any(target_os = "windows", target_os = "linux", test)),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     Unsupported,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Timeout,

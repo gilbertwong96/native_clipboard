@@ -19,7 +19,10 @@ use objc2_foundation::{
 use crate::clipboard::{Image, MAX_CLIPBOARD_BYTES};
 use crate::error::{ClipboardError, Step, TextOrigin};
 
-pub fn get_text() -> Result<Option<String>, ClipboardError> {
+/// Upper bound for the decoded bitmap TIFF conversion may allocate.
+const MAX_DECODED_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+
+pub fn get_text(_display: Option<&str>) -> Result<Option<String>, ClipboardError> {
     autoreleasepool(|_| {
         let pasteboard = NSPasteboard::generalPasteboard();
         let Some(text) = pasteboard.stringForType(unsafe { NSPasteboardTypeString }) else {
@@ -32,7 +35,7 @@ pub fn get_text() -> Result<Option<String>, ClipboardError> {
     })
 }
 
-pub fn set_text(text: &str) -> Result<(), ClipboardError> {
+pub fn set_text(text: &str, _display: Option<&str>) -> Result<(), ClipboardError> {
     if text.len() > MAX_CLIPBOARD_BYTES {
         return Err(ClipboardError::TooLarge);
     }
@@ -52,7 +55,7 @@ pub fn set_text(text: &str) -> Result<(), ClipboardError> {
     })
 }
 
-pub fn get_image() -> Result<Option<Image>, ClipboardError> {
+pub fn get_image(_display: Option<&str>) -> Result<Option<Image>, ClipboardError> {
     autoreleasepool(|_| {
         let pasteboard = NSPasteboard::generalPasteboard();
 
@@ -66,6 +69,14 @@ pub fn get_image() -> Result<Option<Image>, ClipboardError> {
         if tiff.len() > MAX_CLIPBOARD_BYTES {
             return Err(ClipboardError::TooLarge);
         }
+        if let Some((width, height)) =
+            crate::parse::tiff_dimensions(unsafe { tiff.as_bytes_unchecked() })
+        {
+            let pixels = u64::from(width).saturating_mul(u64::from(height));
+            if pixels.saturating_mul(4) > MAX_DECODED_IMAGE_BYTES {
+                return Err(ClipboardError::TooLarge);
+            }
+        }
 
         let bitmap = NSBitmapImageRep::imageRepWithData(&tiff).ok_or_else(conversion_error)?;
         let properties = NSDictionary::<NSBitmapImageRepPropertyKey, AnyObject>::new();
@@ -78,7 +89,7 @@ pub fn get_image() -> Result<Option<Image>, ClipboardError> {
     })
 }
 
-pub fn get_file_paths() -> Result<Option<Vec<String>>, ClipboardError> {
+pub fn get_file_paths(_display: Option<&str>) -> Result<Option<Vec<String>>, ClipboardError> {
     autoreleasepool(|_| {
         let pasteboard = NSPasteboard::generalPasteboard();
         let classes = NSArray::from_slice(&[class!(NSURL)]);
@@ -134,7 +145,12 @@ fn nsstring_to_utf8(text: &NSString) -> Result<String, ClipboardError> {
     let data = text
         .dataUsingEncoding(NSUTF8StringEncoding)
         .ok_or(ClipboardError::InvalidText(TextOrigin::Clipboard))?;
-    String::from_utf8(data.to_vec()).map_err(|_| ClipboardError::InvalidText(TextOrigin::Clipboard))
+    let text = String::from_utf8(data.to_vec())
+        .map_err(|_| ClipboardError::InvalidText(TextOrigin::Clipboard))?;
+    if text.len() > MAX_CLIPBOARD_BYTES {
+        return Err(ClipboardError::TooLarge);
+    }
+    Ok(text)
 }
 
 fn conversion_error() -> ClipboardError {

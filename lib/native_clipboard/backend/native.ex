@@ -11,7 +11,7 @@ defmodule NativeClipboard.Backend.Native do
 
   @impl true
   def capabilities do
-    platform = platform_for(:os.type(), System.get_env())
+    platform = platform_for(:os.type(), system_env())
 
     with {:ok, operations} <- Map.fetch(@platform_capabilities, platform),
          true <- nif_loaded?(nif_module()) do
@@ -22,21 +22,21 @@ defmodule NativeClipboard.Backend.Native do
   end
 
   @impl true
-  def get_text, do: run(:get_text)
+  def get_text, do: run(:get_text, [display()])
 
   @impl true
-  def set_text(text), do: run(:set_text, [text])
+  def set_text(text), do: run(:set_text, [text, display()])
 
   @impl true
   def get_image do
-    case run(:get_image) do
+    case run(:get_image, [display()]) do
       {:ok, {data, mime_type}} -> {:ok, %{data: data, mime_type: mime_type}}
       other -> other
     end
   end
 
   @impl true
-  def get_file_paths, do: run(:get_file_paths)
+  def get_file_paths, do: run(:get_file_paths, [display()])
 
   @doc false
   @spec platform_for({:unix | :win32, atom()}, map()) :: NativeClipboard.platform()
@@ -45,8 +45,8 @@ defmodule NativeClipboard.Backend.Native do
 
   def platform_for({:unix, :linux}, env) do
     cond do
-      Map.has_key?(env, "WAYLAND_DISPLAY") -> :unsupported
-      env["XDG_SESSION_TYPE"] == "wayland" -> :unsupported
+      env["WAYLAND_DISPLAY"] not in [nil, ""] -> :unsupported
+      wayland_session?(env["XDG_SESSION_TYPE"]) -> :unsupported
       env["DISPLAY"] not in [nil, ""] -> :linux_x11
       true -> :unsupported
     end
@@ -57,7 +57,7 @@ defmodule NativeClipboard.Backend.Native do
   @doc false
   @spec nif_loaded?(module()) :: boolean()
   def nif_loaded?(module \\ NativeClipboard.NIF) do
-    Code.ensure_loaded?(module) and function_exported?(module, :get_text, 0)
+    Code.ensure_loaded?(module) and function_exported?(module, :get_text, 1)
   end
 
   defp unavailable_capabilities(platform) do
@@ -71,7 +71,7 @@ defmodule NativeClipboard.Backend.Native do
     }
   end
 
-  defp run(operation, args \\ []) do
+  defp run(operation, args) do
     caps = capabilities()
     nif = nif_module()
 
@@ -83,12 +83,37 @@ defmodule NativeClipboard.Backend.Native do
         {:error, :unsupported}
 
       function_exported?(nif, operation, length(args)) ->
-        apply(nif, operation, args)
+        call_nif(nif, operation, args)
 
       true ->
         {:error, :unavailable}
     end
   end
+
+  defp call_nif(nif, operation, args) do
+    apply(nif, operation, args)
+  rescue
+    error in ErlangError ->
+      if error.original == :nif_not_loaded do
+        {:error, :unavailable}
+      else
+        reraise error, __STACKTRACE__
+      end
+  end
+
+  defp wayland_session?(value) when is_binary(value),
+    do: String.downcase(value) == "wayland"
+
+  defp wayland_session?(_value), do: false
+
+  defp system_env do
+    for key <- ["WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "DISPLAY"],
+        value = System.get_env(key),
+        into: %{},
+        do: {key, value}
+  end
+
+  defp display, do: System.get_env("DISPLAY")
 
   defp nif_module, do: Application.get_env(:native_clipboard, :nif, NativeClipboard.NIF)
 end

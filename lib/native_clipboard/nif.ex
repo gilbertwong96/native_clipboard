@@ -21,8 +21,8 @@ defmodule NativeClipboard.NIF do
       System.get_env("NATIVE_CLIPBOARD_BUILD") == "1" or
         Application.compile_env(:native_clipboard, :build_from_source, false)
 
-  def get_text, do: :erlang.nif_error(:nif_not_loaded)
-  def set_text(_text), do: :erlang.nif_error(:nif_not_loaded)
-  def get_image, do: :erlang.nif_error(:nif_not_loaded)
-  def get_file_paths, do: :erlang.nif_error(:nif_not_loaded)
+  def get_text(_display), do: :erlang.nif_error(:nif_not_loaded)
+  def set_text(_text, _display), do: :erlang.nif_error(:nif_not_loaded)
+  def get_image(_display), do: :erlang.nif_error(:nif_not_loaded)
+  def get_file_paths(_display), do: :erlang.nif_error(:nif_not_loaded)
 end

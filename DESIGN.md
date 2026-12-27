@@ -1,6 +1,6 @@
 # NativeClipboard Design
 
-- **Status:** Draft
+- **Status:** Approved
 - **Hex package:** `native_clipboard`
 - **OTP application:** `:native_clipboard`
 - **Public module:** `NativeClipboard`

@@ -16,7 +16,11 @@ defmodule NativeClipboard.MixProject do
       package: package(),
       docs: docs(),
       deps: deps(),
-      dialyzer: [plt_add_apps: [:ex_unit]],
+      dialyzer: [
+        plt_add_apps: [:ex_unit],
+        plt_local_path: "priv/plts",
+        plt_core_path: "priv/plts/core"
+      ],
       test_coverage: [
         summary: [threshold: 90],
         ignore_modules: [~r/^NativeClipboard\.NIF$/]
@@ -100,7 +104,7 @@ defmodule NativeClipboard.MixProject do
         "reach.check --arch --smells",
         # reach.check purges modules in this VM, so spec_lint runs in its own process.
         fn _ ->
-          case Mix.shell().cmd("env MIX_ENV=test mix spec_lint") do
+          case Mix.shell().cmd("mix spec_lint", env: [{"MIX_ENV", "test"}]) do
             0 -> :ok
             status -> Mix.raise("spec_lint failed with exit status #{status}")
           end
