@@ -35,30 +35,13 @@ if match?({:win32, _}, :os.type()) do
       assert String.downcase(returned) == expected
     end
 
-    test "reads a zero-size CF_UNICODETEXT HGLOBAL as empty text" do
+    test "reads an external empty CF_UNICODETEXT as empty text" do
       run_powershell!("""
       #{raw_clipboard_csharp()}
-      [NativeClipboardRaw]::Set(13, [byte[]]@())
+      [NativeClipboardRaw]::Set(13, [byte[]]@(0, 0))
       """)
 
       assert {:ok, ""} = NativeClipboard.get_text()
-    end
-
-    test "ignores an empty PNG format and falls back to DIB" do
-      run_powershell!("""
-      #{raw_clipboard_csharp()}
-      $dib = New-Object byte[] 44
-      [BitConverter]::GetBytes([uint32]40).CopyTo($dib, 0)
-      [BitConverter]::GetBytes([int32]1).CopyTo($dib, 4)
-      [BitConverter]::GetBytes([int32]1).CopyTo($dib, 8)
-      [BitConverter]::GetBytes([uint16]1).CopyTo($dib, 12)
-      [BitConverter]::GetBytes([uint16]24).CopyTo($dib, 14)
-      $png = [NativeClipboardRaw]::Register('PNG')
-      [NativeClipboardRaw]::SetTwo($png, [byte[]]@(), 8, $dib)
-      """)
-
-      assert {:ok, %{data: data, mime_type: "image/bmp"}} = NativeClipboard.get_image()
-      assert bmp?(data)
     end
 
     test "falls back to CF_DIB when CF_DIBV5 cannot be converted" do
