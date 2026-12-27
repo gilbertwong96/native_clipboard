@@ -140,6 +140,23 @@ available in the dependency tree - it is declared as an optional dependency of
 building from source. Compiling this repository in `:dev` and `:test` builds
 from source by default (`config/config.exs`), so development requires Rust.
 
+## Releasing
+
+Push a `vX.Y.Z` tag to trigger `.github/workflows/release.yml`, which builds the
+precompiled NIFs, creates the GitHub Release with notes from `CHANGELOG.md`, and
+generates `checksum-Elixir.NativeClipboard.NIF.exs`. After the workflow succeeds,
+fetch the checksum and publish the package (and docs):
+
+```sh
+scripts/fetch_release_checksum.sh
+mix hex.publish
+```
+
+The script requires `gh` authentication and checks that the downloaded checksum
+covers all eight precompiled targets. `mix hex.publish` builds docs in `:dev`,
+which needs a Rust toolchain because this repository builds the NIF from source
+in dev.
+
 ## Development
 
 ```sh

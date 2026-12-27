@@ -39,6 +39,20 @@ if match?({:unix, :linux}, :os.type()) do
       assert {:ok, ^large_text} = NativeClipboard.get_text()
     end
 
+    test "reads Latin-1 STRING when the owner refuses TARGETS" do
+      helper = compile_owner_helper()
+      start_owner(helper, "STRING", <<99, 97, 102, 233>>, "refuse-targets")
+
+      assert {:ok, "café"} = NativeClipboard.get_text()
+    end
+
+    test "decodes Latin-1 text/plain payloads" do
+      helper = compile_owner_helper()
+      start_owner(helper, "text/plain", <<99, 97, 102, 233>>, "serve-targets")
+
+      assert {:ok, "café"} = NativeClipboard.get_text()
+    end
+
     test "reports a stale DISPLAY as an X11 connection error" do
       put_env("WAYLAND_DISPLAY", nil)
       put_env("XDG_SESSION_TYPE", "x11")
@@ -50,6 +64,46 @@ if match?({:unix, :linux}, :os.type()) do
     test "reports unsupported operations" do
       assert {:error, :unsupported} = NativeClipboard.set_text("x")
       assert {:error, :unsupported} = NativeClipboard.get_file_paths()
+    end
+
+    defp compile_owner_helper do
+      source = Path.expand("../support/x11_clipboard_owner.c", __DIR__)
+
+      output =
+        Path.join(
+          System.tmp_dir!(),
+          "native_clipboard_x11_owner_#{System.unique_integer([:positive])}"
+        )
+
+      {log, status} = System.cmd("cc", [source, "-o", output, "-lX11"], stderr_to_stdout: true)
+      assert status == 0, "failed to compile X11 owner helper: #{log}"
+      on_exit(fn -> File.rm(output) end)
+      output
+    end
+
+    defp start_owner(helper, target, data, mode) do
+      data_path = temp_path("bin")
+      File.write!(data_path, data)
+      on_exit(fn -> File.rm(data_path) end)
+
+      port =
+        Port.open(
+          {:spawn_executable, helper},
+          [:binary, :exit_status, :stderr_to_stdout, args: [target, data_path, mode]]
+        )
+
+      assert_receive {^port, {:data, "READY\n"}}, 5_000
+
+      on_exit(fn ->
+        with {:os_pid, os_pid} <- Port.info(port, :os_pid) do
+          System.cmd("kill", [Integer.to_string(os_pid)], stderr_to_stdout: true)
+        end
+
+        if Port.info(port), do: Port.close(port)
+        Process.sleep(50)
+      end)
+
+      port
     end
 
     defp seed_text(text) do

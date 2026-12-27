@@ -35,6 +35,49 @@ if match?({:win32, _}, :os.type()) do
       assert String.downcase(returned) == expected
     end
 
+    test "reads a zero-size CF_UNICODETEXT HGLOBAL as empty text" do
+      run_powershell!("""
+      #{raw_clipboard_csharp()}
+      [NativeClipboardRaw]::Set(13, [byte[]]@())
+      """)
+
+      assert {:ok, ""} = NativeClipboard.get_text()
+    end
+
+    test "ignores an empty PNG format and falls back to DIB" do
+      run_powershell!("""
+      #{raw_clipboard_csharp()}
+      $dib = New-Object byte[] 44
+      [BitConverter]::GetBytes([uint32]40).CopyTo($dib, 0)
+      [BitConverter]::GetBytes([int32]1).CopyTo($dib, 4)
+      [BitConverter]::GetBytes([int32]1).CopyTo($dib, 8)
+      [BitConverter]::GetBytes([uint16]1).CopyTo($dib, 12)
+      [BitConverter]::GetBytes([uint16]24).CopyTo($dib, 14)
+      $png = [NativeClipboardRaw]::Register('PNG')
+      [NativeClipboardRaw]::SetTwo($png, [byte[]]@(), 8, $dib)
+      """)
+
+      assert {:ok, %{data: data, mime_type: "image/bmp"}} = NativeClipboard.get_image()
+      assert bmp?(data)
+    end
+
+    test "falls back to CF_DIB when CF_DIBV5 cannot be converted" do
+      run_powershell!("""
+      #{raw_clipboard_csharp()}
+      $bad = New-Object byte[] 12
+      $dib = New-Object byte[] 44
+      [BitConverter]::GetBytes([uint32]40).CopyTo($dib, 0)
+      [BitConverter]::GetBytes([int32]1).CopyTo($dib, 4)
+      [BitConverter]::GetBytes([int32]1).CopyTo($dib, 8)
+      [BitConverter]::GetBytes([uint16]1).CopyTo($dib, 12)
+      [BitConverter]::GetBytes([uint16]24).CopyTo($dib, 14)
+      [NativeClipboardRaw]::SetTwo(17, $bad, 8, $dib)
+      """)
+
+      assert {:ok, %{data: data, mime_type: "image/bmp"}} = NativeClipboard.get_image()
+      assert bmp?(data)
+    end
+
     test "reads ANSI file paths copied to the clipboard" do
       path = temp_path("txt")
       ansi_path = String.replace(path, "/", "\\")
@@ -102,15 +145,34 @@ if match?({:win32, _}, :os.type()) do
         [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
         [DllImport("user32.dll", SetLastError=true)] static extern bool CloseClipboard();
         [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint RegisterClipboardFormat(string lpszFormat);
-        public static void Set(uint format, byte[] data) {
+        static IntPtr Alloc(byte[] data) {
           IntPtr h = GlobalAlloc(0x0002, (UIntPtr)data.Length);
           if (h == IntPtr.Zero) throw new Exception("GlobalAlloc failed");
-          IntPtr p = GlobalLock(h);
-          Marshal.Copy(data, 0, p, data.Length);
-          GlobalUnlock(h);
+          if (data.Length > 0) {
+            IntPtr p = GlobalLock(h);
+            if (p == IntPtr.Zero) throw new Exception("GlobalLock failed");
+            Marshal.Copy(data, 0, p, data.Length);
+            GlobalUnlock(h);
+          }
+          return h;
+        }
+        public static uint Register(string format) {
+          return RegisterClipboardFormat(format);
+        }
+        public static void Set(uint format, byte[] data) {
+          IntPtr h = Alloc(data);
           if (!OpenClipboard(IntPtr.Zero)) throw new Exception("OpenClipboard failed");
           EmptyClipboard();
           if (SetClipboardData(format, h) == IntPtr.Zero) { CloseClipboard(); throw new Exception("SetClipboardData failed"); }
+          CloseClipboard();
+        }
+        public static void SetTwo(uint format1, byte[] data1, uint format2, byte[] data2) {
+          IntPtr h1 = Alloc(data1);
+          IntPtr h2 = Alloc(data2);
+          if (!OpenClipboard(IntPtr.Zero)) throw new Exception("OpenClipboard failed");
+          EmptyClipboard();
+          if (SetClipboardData(format1, h1) == IntPtr.Zero) { CloseClipboard(); throw new Exception("SetClipboardData failed"); }
+          if (SetClipboardData(format2, h2) == IntPtr.Zero) { CloseClipboard(); throw new Exception("SetClipboardData failed"); }
           CloseClipboard();
         }
         public static void SetRaw(string format, byte[] data) {

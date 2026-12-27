@@ -75,7 +75,7 @@ jobs:
 
       - name: Install X11 clipboard test dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xclip xvfb
+        run: sudo apt-get update && sudo apt-get install -y xclip xvfb libx11-dev
 
       - name: Run Linux X11 integration tests
         if: runner.os == 'Linux'
