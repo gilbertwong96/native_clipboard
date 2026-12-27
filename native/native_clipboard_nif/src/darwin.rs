@@ -60,7 +60,9 @@ pub fn get_image(_display: Option<&str>) -> Result<Option<Image>, ClipboardError
         let pasteboard = NSPasteboard::generalPasteboard();
 
         if let Some(png) = pasteboard.dataForType(unsafe { NSPasteboardTypePNG }) {
-            return png_image(&png);
+            if let Some(image) = png_image(&png)? {
+                return Ok(Some(image));
+            }
         }
 
         let Some(tiff) = pasteboard.dataForType(unsafe { NSPasteboardTypeTIFF }) else {
@@ -132,6 +134,9 @@ pub fn get_file_paths(_display: Option<&str>) -> Result<Option<Vec<String>>, Cli
 }
 
 fn png_image(png: &NSData) -> Result<Option<Image>, ClipboardError> {
+    if png.is_empty() {
+        return Ok(None);
+    }
     if png.len() > MAX_CLIPBOARD_BYTES {
         return Err(ClipboardError::TooLarge);
     }
