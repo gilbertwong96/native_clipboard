@@ -37,12 +37,13 @@ if match?({:win32, _}, :os.type()) do
 
     test "reads ANSI file paths copied to the clipboard" do
       path = temp_path("txt")
+      ansi_path = String.replace(path, "/", "\\")
       File.write!(path, "x")
       on_exit(fn -> File.rm(path) end)
 
       run_powershell!("""
       #{raw_clipboard_csharp()}
-      $path = [System.Text.Encoding]::ASCII.GetBytes('#{escape(path)}')
+      $path = [System.Text.Encoding]::ASCII.GetBytes('#{escape(ansi_path)}')
       $data = New-Object byte[] (20 + $path.Length + 2)
       [BitConverter]::GetBytes([uint32]20).CopyTo($data, 0)
       [BitConverter]::GetBytes([uint32]0).CopyTo($data, 16)
@@ -51,8 +52,7 @@ if match?({:win32, _}, :os.type()) do
       """)
 
       assert {:ok, [returned]} = NativeClipboard.get_file_paths()
-      expected = path |> String.replace("/", "\\") |> String.downcase()
-      assert String.downcase(returned) == expected
+      assert String.downcase(returned) == String.downcase(ansi_path)
     end
 
     test "reads raw PNG clipboard data" do
