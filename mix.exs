@@ -38,6 +38,7 @@ defmodule NativeClipboard.MixProject do
       {:ex_dna, "~> 1.0", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.0", only: [:dev, :test], runtime: false},
+      {:spec_lint, "~> 0.1", only: [:dev, :test], runtime: false},
       {:vibe_kit, "~> 0.1", only: [:dev, :test], runtime: false},
       {:rustler_precompiled, "~> 0.10"},
       {:rustler, ">= 0.0.0", optional: true}
@@ -76,7 +77,14 @@ defmodule NativeClipboard.MixProject do
         "credo --strict",
         "dialyzer",
         "ex_dna --max-clones 0",
-        "reach.check --arch --smells"
+        "reach.check --arch --smells",
+        # reach.check purges modules in this VM, so spec_lint runs in its own process.
+        fn _ ->
+          case Mix.shell().cmd("env MIX_ENV=test mix spec_lint") do
+            0 -> :ok
+            status -> Mix.raise("spec_lint failed with exit status #{status}")
+          end
+        end
       ]
     ]
   end

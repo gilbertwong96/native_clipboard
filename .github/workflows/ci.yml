@@ -37,6 +37,9 @@ jobs:
       - name: Run unit tests
         run: mix test
 
+      - name: Run spec_lint
+        run: MIX_ENV=test mix spec_lint
+
       - name: Run Rust tests
         run: cargo test --manifest-path native/native_clipboard_nif/Cargo.toml
 

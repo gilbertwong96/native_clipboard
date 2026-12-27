@@ -138,8 +138,9 @@ mix ci
 
 `mix ci` runs the full quality gate: compile with warnings as errors, Elixir
 formatting, `cargo fmt --check`, Elixir and Rust tests, `cargo clippy` for the
-host plus the Linux and Windows cross targets, Credo, Dialyzer, ExDNA, and
-Reach. Run it before pushing; it mirrors the checks in `.github/workflows/ci.yml`.
+host plus the Linux and Windows cross targets, Credo, Dialyzer, ExDNA, Reach,
+and spec_lint. Run it before pushing; it mirrors the checks in
+`.github/workflows/ci.yml`.
 
 Cross-target clippy requires the `x86_64-unknown-linux-gnu` and
 `x86_64-pc-windows-msvc` Rust targets (`rustup target add ...`). Run the
