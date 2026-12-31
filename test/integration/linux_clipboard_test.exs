@@ -4,6 +4,10 @@ if match?({:unix, :linux}, :os.type()) do
 
     @moduletag :integration
 
+    @seed_timeout_ms 10_000
+    @poll_interval_ms 25
+    @probe_timeout_seconds 2
+
     @png Base.decode64!(
            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
          )
@@ -97,7 +101,7 @@ if match?({:unix, :linux}, :os.type()) do
       on_exit(fn ->
         System.cmd("pkill", ["-f", helper], stderr_to_stdout: true)
         if Port.info(port), do: Port.close(port)
-        Process.sleep(50)
+        wait_until(fn -> not process_running?(helper) end, "owner helper to stop")
       end)
 
       port
@@ -112,6 +116,9 @@ if match?({:unix, :linux}, :os.type()) do
     end
 
     defp seed_clipboard_file(path, type) do
+      clear_xclip()
+      on_exit(fn -> clear_xclip() end)
+
       script = """
       if [ -n "$2" ]; then
         xclip -selection clipboard -t "$2" < "$1" >/dev/null 2>&1 &
@@ -124,13 +131,66 @@ if match?({:unix, :linux}, :os.type()) do
         System.cmd("sh", ["-c", script, "sh", path, type || ""], stderr_to_stdout: true)
 
       assert status == 0, "xclip failed: #{output}"
-      Process.sleep(200)
+
+      expected = File.read!(path)
+      wait_until(fn -> clipboard_serves?(type, expected) end, "xclip to serve #{type || "text"}")
     end
 
     defp clear_clipboard do
-      System.cmd("pkill", ["-x", "xclip"], stderr_to_stdout: true)
+      clear_xclip()
       System.cmd("pkill", ["-f", "native_clipboard_x11_owner"], stderr_to_stdout: true)
-      Process.sleep(100)
+      wait_until(fn -> clipboard_empty?() end, "clipboard to be empty")
+    end
+
+    defp clear_xclip do
+      System.cmd("pkill", ["-x", "xclip"], stderr_to_stdout: true)
+    end
+
+    defp clipboard_serves?(nil, expected), do: xclip_output(["-out"]) == {:ok, expected}
+
+    defp clipboard_serves?(type, expected) do
+      xclip_output(["-target", type, "-out"]) == {:ok, expected}
+    end
+
+    defp clipboard_empty? do
+      NativeClipboard.get_image() == {:ok, nil} and
+        NativeClipboard.get_text() in [{:ok, ""}, {:ok, nil}]
+    end
+
+    defp xclip_output(args) do
+      timeout = Integer.to_string(@probe_timeout_seconds)
+      command_args = ["-selection", "clipboard" | args]
+
+      case System.cmd("timeout", [timeout, "xclip" | command_args], stderr_to_stdout: true) do
+        {output, 0} -> {:ok, output}
+        _error -> :error
+      end
+    end
+
+    defp process_running?(pattern) do
+      case System.cmd("pgrep", ["-f", pattern], stderr_to_stdout: true) do
+        {_output, 0} -> true
+        _not_running -> false
+      end
+    end
+
+    defp wait_until(condition, description) do
+      deadline = System.monotonic_time(:millisecond) + @seed_timeout_ms
+      do_wait_until(condition, description, deadline)
+    end
+
+    defp do_wait_until(condition, description, deadline) do
+      cond do
+        condition.() ->
+          :ok
+
+        System.monotonic_time(:millisecond) >= deadline ->
+          flunk("timed out waiting for #{description}")
+
+        true ->
+          Process.sleep(@poll_interval_ms)
+          do_wait_until(condition, description, deadline)
+      end
     end
 
     defp put_env(key, value) do
